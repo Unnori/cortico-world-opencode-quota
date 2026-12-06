@@ -1,10 +1,10 @@
 {
   "name": "cortico-world-opencode-quota",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "type": "module",
-  "description": "OpenCode Go 订阅额度监控：通过框架密钥隔离安全管理单/多把 API Key、支持已用/剩余双模式一键切换、内置可缩放月度趋势与虚线预测图、默认 piggyback 低打扰事件投递。",
+  "description": "OpenCode Go 订阅额度监控：框架密钥隔离管理多把 API Key、Unnori 手账票据与 240° 弧形仪表面板、可缩放月度趋势预测与低打扰诊断契约。",
   "license": "MIT",
-  "author": "云纪",
+  "author": "云纪 & 云洄",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Unnori/cortico-world-opencode-quota.git"
@@ -30,38 +30,44 @@
     "kind": "world",
     "api": 6,
     "displayName": "OpenCode 额度",
-    "icon": "icon.png",
+    "icon": "assets/icon.png",
     "tags": [
       "diagnostics"
     ],
     "locales": {
       "zh": {
         "displayName": "OpenCode 额度",
-        "description": "OpenCode Go 订阅额度监控面板与查询工具：通过 Cortico 框架安全存储（部署 .env）独立管理一把或多把 API Key 并自动去重，实时展示每 5 小时 / 每周 / 每月额度与重置倒计时，支持「剩余额度 / 已用额度」一键切换、可缩放月度趋势与虚线预测图，以及默认 piggyback 低打扰（五模式可配）事件投递。"
+        "description": "OpenCode Go 订阅额度监控扩展：经 Cortico 框架密钥隔离管理单/多把 API Key，提供手账票据与 240° 弧形仪表面板、可缩放月度趋势预测、极简只读诊断工具与默认 piggyback 事件投递。"
       },
       "en": {
         "displayName": "OpenCode Quota",
-        "description": "OpenCode Go subscription allowance monitor: manages one or more API keys securely via Cortico deployment secrets (.env) with automatic deduplication, live 5-hour/weekly/monthly quota cards, one-click Remaining/Used display toggle, zoomable local monthly trend & dashed forecast charts, and quiet piggyback event delivery (all 5 Cortico trigger modes configurable)."
+        "description": "OpenCode Go subscription allowance monitor: manages one or more API keys via Cortico deployment secrets (.env) with deduplication, a stationery-ticket arc-gauge allowance panel, zoomable monthly pace charts, lean read-only diagnostic tools, and quiet piggyback events."
       }
     },
     "describe": "describe.json",
-    "webUiClient": "dist/webui.js",
-    "webUiStyle": "dist/webui.css"
+    "webUiClient": "dist/webui-1f1f9829a19e.js",
+    "webUiStyle": "dist/webui-a4e08c213e34.css"
   },
   "files": [
     "src",
-    "dist",
-    "icon.png",
+    "dist/webui-1f1f9829a19e.js",
+    "dist/webui-a4e08c213e34.css",
+    "assets/icon.png",
+    "assets/icons/phosphor",
     "describe.json",
+    "ASSETS_LICENSE.md",
     "README.md",
+    "README_en.md",
     "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
-    "build:webui": "esbuild src/webui/client.ts --bundle --format=esm --platform=browser --target=es2022 --outfile=dist/webui.js && esbuild src/webui/style.css --bundle --outfile=dist/webui.css",
-    "test": "vitest run",
+    "build:webui": "node scripts/build-webui.mjs",
     "typecheck": "tsc --noEmit",
-    "typecheck:web": "tsc -p tsconfig.web.json"
+    "typecheck:web": "tsc -p tsconfig.web.json --noEmit",
+    "test": "vitest run",
+    "verify": "pnpm run build:webui && pnpm run typecheck && pnpm run typecheck:web && pnpm run test",
+    "prepack": "node scripts/build-webui.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

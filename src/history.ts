@@ -175,13 +175,13 @@ function hasMeaningfulChange(prev: Snapshot, next: Snapshot): boolean {
   return false;
 }
 
-/** 将内容原子落盘:先写同目录临时文件再 `renameSync` 覆盖目标,失败时清理临时文件且保留原文件完好。 */
+/** 将内容原子落盘：先以 `wx` + `0o600` 写同目录临时文件再 `renameSync` 覆盖目标，失败时清理临时文件且保留原文件完好。 */
 function atomicWriteFile(file: string, content: string): void {
   const dir = dirname(file);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   const tmp = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
   try {
-    writeFileSync(tmp, content, 'utf8');
+    writeFileSync(tmp, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     renameSync(tmp, file);
   } catch (error) {
     try { unlinkSync(tmp); } catch { /* 清理临时文件失败时忽略 */ }
@@ -494,18 +494,22 @@ export class History {
     };
   }
 
-  /** 清空历史与内存缓存;存储项的清除动作调用它。 */
-  clear(): void {
+  /** 清空历史与内存缓存；先核实文件与条目状态，返回实际清除的记录条数。 */
+  clear(): number {
+    const previousCount = this.ensureLoaded().length;
+    const hadFile = existsSync(this.file);
     this.appendsSinceTrim = 0;
     this.lastTrimAt = Date.now();
     this.cache = [];
     this.lastWritten.clear();
     this.lastObserved.clear();
+    if (!hadFile) return previousCount;
     try {
       atomicWriteFile(this.file, '');
     } catch {
-      // 清不掉时保留内存已清空状态,下次裁剪再试
+      // 清不掉时保留内存已清空状态，下次裁剪再试
     }
+    return previousCount;
   }
 
   /** 裁掉超出保留天数或行数上限的旧记录,并以临时文件 + rename 原子落盘防崩溃截断。 */

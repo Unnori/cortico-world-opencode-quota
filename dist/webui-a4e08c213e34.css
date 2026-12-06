@@ -1,0 +1,1363 @@
+/*
+ * OpenCode Quota · Unnori 手账票据与弧形仪表主题
+ *
+ * 设计原则：
+ * 1. 全面追随 Cortico / Coopanion 宿主 CSS 变量（--paper / --sheet / --ink / --line / --accent / --ok / --warn / --danger）；
+ * 2. 单层票据卡（.un-ocq-ticket）+ 虚线撕口分隔（无盒中盒重嵌套）；
+ * 3. Unnori 低饱和 5 色板（+ slate）仅作时间窗口与多 Key 分类轻点缀，告警/上限严格走宿主语义色；
+ * 4. 全类名以 .un-ocq- 前缀隔离，内置 @container 响应式断点与 prefers-reduced-motion 支持。
+ */
+
+.un-ocq-root {
+  container-type: inline-size;
+  display: grid;
+  gap: 14px;
+  width: 100%;
+  color: var(--ink);
+
+  /* Unnori 5 色低饱和分类色板（Light；自动随 :root[data-color-mode="dark"] 切换） */
+  --un-ocq-lavender-fill: #e6e0ff;
+  --un-ocq-lavender-text: #3b2e78;
+  --un-ocq-lavender-dot: #8e84eb;
+  --un-ocq-lavender-border: #dfd7fb;
+
+  --un-ocq-sakura-fill: #fce1ee;
+  --un-ocq-sakura-text: #6e2549;
+  --un-ocq-sakura-dot: #ea75a8;
+  --un-ocq-sakura-border: #f5cfe0;
+
+  --un-ocq-mint-fill: #d8f5e5;
+  --un-ocq-mint-text: #1c5739;
+  --un-ocq-mint-dot: #4bb87f;
+  --un-ocq-mint-border: #c4ecd5;
+
+  --un-ocq-sky-fill: #d8f1fa;
+  --un-ocq-sky-text: #1a4966;
+  --un-ocq-sky-dot: #4da8c9;
+  --un-ocq-sky-border: #c5e6f2;
+
+  --un-ocq-amber-fill: #fcecc8;
+  --un-ocq-amber-text: #63430e;
+  --un-ocq-amber-dot: #dfa434;
+  --un-ocq-amber-border: #f2dfb3;
+
+  --un-ocq-slate-fill: #e9e6f0;
+  --un-ocq-slate-text: #3d3750;
+  --un-ocq-slate-dot: #8b83a1;
+  --un-ocq-slate-border: #dcd7e6;
+
+  --un-ocq-host-on-accent: var(--on-accent);
+}
+
+:root[data-color-mode="dark"] .un-ocq-root {
+  --un-ocq-lavender-fill: #352d63;
+  --un-ocq-lavender-text: #ece8ff;
+  --un-ocq-lavender-dot: #b3bdfa;
+  --un-ocq-lavender-border: #4a3f88;
+
+  --un-ocq-sakura-fill: #592642;
+  --un-ocq-sakura-text: #ffeef6;
+  --un-ocq-sakura-dot: #f5a9cb;
+  --un-ocq-sakura-border: #783459;
+
+  --un-ocq-mint-fill: #1b4b34;
+  --un-ocq-mint-text: #e8fff1;
+  --un-ocq-mint-dot: #8de0af;
+  --un-ocq-mint-border: #2a6a4b;
+
+  --un-ocq-sky-fill: #1c445c;
+  --un-ocq-sky-text: #e8f9ff;
+  --un-ocq-sky-dot: #7cd8d6;
+  --un-ocq-sky-border: #2b6080;
+
+  --un-ocq-amber-fill: #543c14;
+  --un-ocq-amber-text: #fff5df;
+  --un-ocq-amber-dot: #f5cf7a;
+  --un-ocq-amber-border: #78561e;
+
+  --un-ocq-slate-fill: #2e2d42;
+  --un-ocq-slate-text: #ebe8f7;
+  --un-ocq-slate-dot: #b0abc7;
+  --un-ocq-slate-border: #454361;
+}
+
+.un-ocq-root *,
+.un-ocq-root *::before,
+.un-ocq-root *::after {
+  box-sizing: border-box;
+}
+
+.un-ocq-root [hidden] {
+  display: none !important;
+}
+
+.un-ocq-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* =========================================================================
+   顶部精简控制栏（无冗余副标题，高频刷新用纯图标）
+   ========================================================================= */
+
+.un-ocq-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.un-ocq-bar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.un-ocq-heading {
+  margin: 0;
+  font: 600 16px/1.3 var(--sans);
+  color: var(--ink);
+  letter-spacing: -0.015em;
+}
+
+.un-ocq-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.un-ocq-controls .segwrap {
+  border: 1px solid var(--line-2);
+  background: var(--paper-2);
+  padding: 2px;
+  border-radius: 999px;
+  --seg-thumb: var(--sheet);
+}
+
+.un-ocq-controls .segwrap.sm .seg {
+  height: 24px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font: 500 12px/24px var(--sans);
+  color: var(--ink-soft);
+}
+
+.un-ocq-controls .segwrap.sm .seg.active {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.un-ocq-btn,
+.un-ocq-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: var(--sheet);
+  color: var(--ink-soft);
+  font: 500 12px/1 var(--sans);
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.un-ocq-btn {
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
+.un-ocq-icon-btn {
+  width: 30px;
+  padding: 0;
+  flex: none;
+}
+
+.un-ocq-btn.is-active {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line-2));
+  background: color-mix(in srgb, var(--accent) 10%, var(--sheet));
+}
+
+.un-ocq-btn:hover:not(:disabled),
+.un-ocq-icon-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--sheet-2);
+}
+
+.un-ocq-btn:focus-visible,
+.un-ocq-icon-btn:focus-visible,
+.un-ocq-btn-primary:focus-visible,
+.un-ocq-mini-icon:focus-visible,
+.un-ocq-zoom-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.un-ocq-btn:disabled,
+.un-ocq-icon-btn:disabled,
+.un-ocq-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.un-ocq-icon-btn.is-loading svg {
+  animation: un-ocq-spin 0.85s linear infinite;
+}
+
+@keyframes un-ocq-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.un-ocq-root > .msgline {
+  margin: -6px 0 0;
+}
+
+/* =========================================================================
+   Unnori 低饱和分类胶囊（时间窗口 / 头部聚合 / 别名）
+   ========================================================================= */
+
+.un-ocq-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font: 600 11.5px/1.35 var(--sans);
+  white-space: nowrap;
+  border: 1px solid var(--un-ocq-slate-border);
+  background: var(--un-ocq-slate-fill);
+  color: var(--un-ocq-slate-text);
+}
+
+.un-ocq-pill::before {
+  content: "";
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--un-ocq-slate-dot);
+}
+
+.un-ocq-pill[data-tone="lavender"] {
+  border-color: var(--un-ocq-lavender-border);
+  background: var(--un-ocq-lavender-fill);
+  color: var(--un-ocq-lavender-text);
+}
+.un-ocq-pill[data-tone="lavender"]::before { background: var(--un-ocq-lavender-dot); }
+
+.un-ocq-pill[data-tone="sky"] {
+  border-color: var(--un-ocq-sky-border);
+  background: var(--un-ocq-sky-fill);
+  color: var(--un-ocq-sky-text);
+}
+.un-ocq-pill[data-tone="sky"]::before { background: var(--un-ocq-sky-dot); }
+
+.un-ocq-pill[data-tone="mint"] {
+  border-color: var(--un-ocq-mint-border);
+  background: var(--un-ocq-mint-fill);
+  color: var(--un-ocq-mint-text);
+}
+.un-ocq-pill[data-tone="mint"]::before { background: var(--un-ocq-mint-dot); }
+
+.un-ocq-pill[data-tone="sakura"] {
+  border-color: var(--un-ocq-sakura-border);
+  background: var(--un-ocq-sakura-fill);
+  color: var(--un-ocq-sakura-text);
+}
+.un-ocq-pill[data-tone="sakura"]::before { background: var(--un-ocq-sakura-dot); }
+
+.un-ocq-pill[data-tone="amber"] {
+  border-color: var(--un-ocq-amber-border);
+  background: var(--un-ocq-amber-fill);
+  color: var(--un-ocq-amber-text);
+}
+.un-ocq-pill[data-tone="amber"]::before { background: var(--un-ocq-amber-dot); }
+
+/* 语义状态胶囊（严格走宿主语义变量 --ok / --warn / --danger） */
+.un-ocq-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font: 600 11.5px/1.35 var(--sans);
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  background: var(--sheet-2);
+  color: var(--ink-soft);
+}
+
+.un-ocq-state-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.un-ocq-state-pill.is-ok {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 36%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, var(--sheet));
+}
+
+.un-ocq-state-pill.is-mid {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 38%, transparent);
+  background: color-mix(in srgb, var(--warn) 10%, var(--sheet));
+}
+
+.un-ocq-state-pill.is-warn,
+.un-ocq-state-pill.is-limit,
+.un-ocq-state-pill.is-error {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 42%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, var(--sheet));
+}
+
+/* =========================================================================
+   手账票据卡（单层壳体 + 左侧丝带 + 内部 1px 虚线撕口，绝无盒中盒）
+   ========================================================================= */
+
+.un-ocq-tickets {
+  display: grid;
+  gap: 14px;
+}
+
+.un-ocq-ticket {
+  position: relative;
+  display: grid;
+  gap: 0;
+  border-radius: 12px;
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  overflow: hidden;
+  transition: border-color 180ms ease;
+}
+
+.un-ocq-ticket.is-mid {
+  border-left-color: var(--warn);
+}
+
+.un-ocq-ticket.is-warn,
+.un-ocq-ticket.is-limit,
+.un-ocq-ticket.is-error {
+  border-color: color-mix(in srgb, var(--danger) 32%, var(--line));
+  border-left-color: var(--danger);
+}
+
+.un-ocq-ticket.is-tray {
+  border-left-color: var(--line-strong);
+  padding: 14px 16px;
+  gap: 12px;
+}
+
+.un-ocq-perforation {
+  border: 0;
+  border-top: 1px dashed var(--line-2);
+  margin: 0 16px;
+}
+
+/* 票据卡头部 */
+.un-ocq-ticket-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 13px 16px 12px;
+}
+
+.un-ocq-ident {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.un-ocq-emblem {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  flex: none;
+  border: 1px solid var(--un-ocq-lavender-border);
+  background: var(--un-ocq-lavender-fill);
+  color: var(--un-ocq-lavender-text);
+}
+
+.un-ocq-emblem[data-tone="sky"] {
+  border-color: var(--un-ocq-sky-border);
+  background: var(--un-ocq-sky-fill);
+  color: var(--un-ocq-sky-text);
+}
+
+.un-ocq-emblem[data-tone="sakura"] {
+  border-color: var(--un-ocq-sakura-border);
+  background: var(--un-ocq-sakura-fill);
+  color: var(--un-ocq-sakura-text);
+}
+
+.un-ocq-emblem[data-tone="mint"] {
+  border-color: var(--un-ocq-mint-border);
+  background: var(--un-ocq-mint-fill);
+  color: var(--un-ocq-mint-text);
+}
+
+.un-ocq-emblem[data-tone="amber"] {
+  border-color: var(--un-ocq-amber-border);
+  background: var(--un-ocq-amber-fill);
+  color: var(--un-ocq-amber-text);
+}
+
+.un-ocq-name {
+  font: 600 14px/1.3 var(--sans);
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.un-ocq-mask {
+  padding: 1.5px 7px;
+  border-radius: 6px;
+  font: 500 11px/1.3 var(--mono);
+  color: var(--ink-dim);
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  letter-spacing: 0.03em;
+}
+
+.un-ocq-aliases {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.un-ocq-alias-lbl {
+  font: 11px/1.2 var(--sans);
+  color: var(--ink-dim);
+}
+
+.un-ocq-alias-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font: 500 11px/1.3 var(--mono);
+  color: var(--ink-soft);
+  background: var(--sheet-2);
+  border: 1px solid var(--line);
+}
+
+.un-ocq-ticket-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.un-ocq-clock {
+  font: 11.5px/1.2 var(--mono);
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 缓存降级提示条（紧贴票据内顶，简洁克制） */
+.un-ocq-stale {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 16px 10px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 10%, var(--sheet-2));
+  border: 1px solid color-mix(in srgb, var(--warn) 36%, var(--line));
+  color: var(--warn);
+  font: 12px/1.45 var(--sans);
+  word-break: break-word;
+}
+
+.un-ocq-stale svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+/* =========================================================================
+   三窗口 240° 精密弧形仪表条（无外框嵌套，虚线竖隔开）
+   ========================================================================= */
+
+.un-ocq-gauges {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 14px 8px 15px;
+}
+
+.un-ocq-gauge {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 12px;
+  min-width: 0;
+}
+
+.un-ocq-gauge + .un-ocq-gauge::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  border-left: 1px dashed var(--line);
+}
+
+.un-ocq-gauge-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 22px;
+}
+
+.un-ocq-gauge-alert {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font: 600 10.5px/1.35 var(--sans);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, var(--sheet));
+  border: 1px solid color-mix(in srgb, var(--danger) 38%, transparent);
+}
+
+.un-ocq-dial {
+  position: relative;
+  width: 144px;
+  height: 106px;
+  flex: none;
+}
+
+.un-ocq-dial-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.un-ocq-arc-track {
+  fill: none;
+  stroke: var(--sheet-3);
+  stroke-width: 8.5;
+  stroke-linecap: round;
+}
+
+.un-ocq-arc-fill {
+  fill: none;
+  stroke: var(--ok);
+  stroke-width: 8.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 360ms cubic-bezier(0.22, 1, 0.36, 1), stroke 220ms ease, opacity 160ms ease;
+}
+
+.un-ocq-gauge.is-mid .un-ocq-arc-fill {
+  stroke: var(--warn);
+}
+
+.un-ocq-gauge.is-warn .un-ocq-arc-fill,
+.un-ocq-gauge.is-limit .un-ocq-arc-fill {
+  stroke: var(--danger);
+}
+
+.un-ocq-arc-mark {
+  stroke: color-mix(in srgb, var(--ink-soft) 58%, transparent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  cursor: help;
+}
+
+.un-ocq-arc-mark:hover {
+  stroke: var(--ink);
+}
+
+.un-ocq-dial-center {
+  position: absolute;
+  inset: 18px 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.un-ocq-dial-val {
+  display: inline-flex;
+  align-items: baseline;
+  font: 700 25px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+.un-ocq-gauge.is-warn .un-ocq-dial-val,
+.un-ocq-gauge.is-limit .un-ocq-dial-val {
+  color: var(--danger);
+}
+
+.un-ocq-dial-unit {
+  font: 500 13px/1 var(--sans);
+  color: var(--ink-dim);
+  margin-left: 1px;
+}
+
+.un-ocq-dial-sub {
+  font: 11px/1.2 var(--mono);
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.un-ocq-gauge-foot {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 11.5px/1.3 var(--sans);
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.un-ocq-gauge-foot svg {
+  flex: none;
+  opacity: 0.8;
+}
+
+.un-ocq-gauge.is-limit .un-ocq-gauge-foot {
+  color: var(--danger);
+}
+
+/* =========================================================================
+   月度节奏轨迹画布（去边框、去底部胶囊条，采用编辑感标尺基线）
+   ========================================================================= */
+
+.un-ocq-trend {
+  display: grid;
+  gap: 8px;
+  padding: 13px 16px 14px;
+}
+
+.un-ocq-trend-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.un-ocq-trend-left {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.un-ocq-trend-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 13.5px/1.3 var(--sans);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.un-ocq-trend-title svg {
+  color: var(--accent);
+  flex: none;
+}
+
+.un-ocq-trend-cycle {
+  font: 11.5px/1.3 var(--mono);
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.un-ocq-trend-pace {
+  font: 500 12px/1.3 var(--sans);
+  color: var(--warn);
+}
+
+.un-ocq-trend-pace.is-ok {
+  color: var(--ok);
+}
+
+.un-ocq-trend-pace.is-danger {
+  color: var(--danger);
+}
+
+.un-ocq-zoom-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font: 500 11px/1.3 var(--mono);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--sheet));
+  border: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.un-ocq-zoom-pill:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.un-ocq-chart-wrap {
+  position: relative;
+  width: 100%;
+  user-select: none;
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+
+.un-ocq-chart-wrap.is-zoomed {
+  cursor: grab;
+  touch-action: none;
+}
+
+.un-ocq-chart-wrap.is-grabbing {
+  cursor: grabbing;
+}
+
+.un-ocq-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.un-ocq-hover-tip {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  z-index: 4;
+  pointer-events: none;
+  padding: 3.5px 9px;
+  border-radius: 7px;
+  background: var(--sheet);
+  border: 1px solid var(--line-2);
+  box-shadow: 0 3px 12px var(--shadow-soft);
+  font: 11.5px/1.35 var(--mono);
+  color: var(--ink);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.un-ocq-hover-tip.is-estimate {
+  border-style: dashed;
+}
+
+.un-ocq-hover-tip.is-leadin {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--line-2));
+}
+
+.un-ocq-hover-tip.is-forecast {
+  border-color: color-mix(in srgb, var(--warn) 56%, var(--line-2));
+}
+
+.un-ocq-hover-tip.is-gap {
+  border-color: color-mix(in srgb, var(--danger) 56%, var(--line-2));
+}
+
+/* SVG 线条与标尺样式 */
+.un-ocq-grid-dot {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 1 5;
+}
+
+.un-ocq-vgrid {
+  stroke: color-mix(in srgb, var(--line) 75%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+}
+
+.un-ocq-limit-line {
+  stroke: color-mix(in srgb, var(--ink-dim) 50%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.un-ocq-limit-line.is-zero-hit {
+  stroke: color-mix(in srgb, var(--danger) 58%, transparent);
+}
+
+.un-ocq-vguide {
+  stroke: color-mix(in srgb, var(--ink-dim) 36%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.un-ocq-vguide.is-hit {
+  stroke: color-mix(in srgb, var(--warn) 56%, transparent);
+}
+
+.un-ocq-ylabel {
+  fill: var(--ink-dim);
+  font: 10.5px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.un-ocq-leadin {
+  fill: none;
+  stroke: color-mix(in srgb, var(--accent) 45%, transparent);
+  stroke-width: 1.4;
+  stroke-dasharray: 2 4;
+}
+
+.un-ocq-actual {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.un-ocq-forecast {
+  fill: none;
+  stroke: var(--warn);
+  stroke-width: 1.9;
+  stroke-dasharray: 5 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.un-ocq-forecast.is-danger {
+  stroke: var(--danger);
+}
+
+.un-ocq-gap-band {
+  fill: color-mix(in srgb, var(--danger) 9%, transparent);
+}
+
+.un-ocq-gap-label {
+  fill: var(--ink-dim);
+  font: 10.5px/1.2 var(--sans);
+}
+
+.un-ocq-dot-actual {
+  fill: var(--sheet);
+  stroke: var(--accent);
+  stroke-width: 2.2;
+}
+
+.un-ocq-dot-hit {
+  fill: var(--sheet);
+  stroke: var(--warn);
+  stroke-width: 2.2;
+}
+
+.un-ocq-dot-hit.is-danger {
+  stroke: var(--danger);
+}
+
+.un-ocq-dot-end {
+  fill: var(--sheet);
+  stroke: var(--warn);
+  stroke-width: 2;
+}
+
+.un-ocq-callout {
+  fill: var(--warn);
+  font: 600 11px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.un-ocq-callout.is-danger {
+  fill: var(--danger);
+}
+
+.un-ocq-hover-line {
+  stroke: color-mix(in srgb, var(--ink-soft) 45%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.un-ocq-hover-dot {
+  fill: var(--sheet);
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.un-ocq-hover-dot.is-dashed {
+  stroke-dasharray: 2.8 2.2;
+}
+
+.un-ocq-hover-dot.is-actual,
+.un-ocq-hover-dot.is-leadin {
+  stroke: var(--accent);
+}
+
+.un-ocq-hover-dot.is-forecast {
+  stroke: var(--warn);
+}
+
+.un-ocq-hover-dot.is-gap {
+  stroke: var(--danger);
+}
+
+/* 编辑感标尺时间轴（无重框胶囊，只用极细底线 + 刻度短线） */
+.un-ocq-ruler {
+  position: relative;
+  height: 22px;
+  border-top: 1px solid var(--line);
+  margin-top: -2px;
+}
+
+.un-ocq-ruler-inner {
+  position: absolute;
+  inset: 0;
+}
+
+.un-ocq-tick {
+  position: absolute;
+  top: 5px;
+  transform: translateX(-50%);
+  font: 10.5px/1 var(--mono);
+  color: var(--ink-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.un-ocq-tick::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  width: 1px;
+  height: 4px;
+  background: var(--line-2);
+}
+
+.un-ocq-tick.is-start {
+  transform: translateX(0);
+}
+.un-ocq-tick.is-start::before {
+  left: 0;
+}
+
+.un-ocq-tick.is-end {
+  transform: translateX(-100%);
+}
+.un-ocq-tick.is-end::before {
+  left: auto;
+  right: 0;
+}
+
+.un-ocq-tick.is-day {
+  color: var(--ink-soft);
+  font-weight: 500;
+}
+
+.un-ocq-tick.is-hit {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.un-ocq-tick.is-hit.is-danger {
+  color: var(--danger);
+}
+
+/* 趋势区底栏：日均速率 + 极简图例 */
+.un-ocq-trend-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  font: 11.5px/1.35 var(--sans);
+  color: var(--ink-dim);
+}
+
+.un-ocq-avg {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.un-ocq-avg-val {
+  padding: 1px 7px;
+  border-radius: 6px;
+  font: 600 11.5px/1.35 var(--mono);
+  color: var(--ink);
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+}
+
+.un-ocq-legend {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.un-ocq-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.un-ocq-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 0;
+  border-top: 2px solid var(--accent);
+}
+
+.un-ocq-swatch.is-forecast {
+  border-top-style: dashed;
+  border-top-color: var(--warn);
+}
+
+.un-ocq-swatch.is-limit {
+  border-top-style: dotted;
+  border-top-color: var(--ink-dim);
+}
+
+/* =========================================================================
+   密钥管理托盘与零密钥内联引导票据
+   ========================================================================= */
+
+.un-ocq-tray-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.un-ocq-tray-title {
+  margin: 0;
+  font: 600 13.5px/1.35 var(--sans);
+  color: var(--ink);
+}
+
+.un-ocq-tray-desc {
+  margin: 2px 0 0;
+  font: 12px/1.45 var(--sans);
+  color: var(--ink-soft);
+}
+
+.un-ocq-key-list {
+  display: grid;
+  gap: 0;
+  border-top: 1px dashed var(--line-2);
+}
+
+.un-ocq-key-row {
+  display: grid;
+  gap: 8px;
+  padding: 9px 0;
+  border-bottom: 1px dashed var(--line);
+}
+
+.un-ocq-key-row:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.un-ocq-key-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.un-ocq-key-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+
+.un-ocq-key-label {
+  font: 600 13px/1.3 var(--sans);
+  color: var(--ink);
+}
+
+.un-ocq-key-env {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font: 11px/1.3 var(--mono);
+  color: var(--ink-dim);
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+}
+
+.un-ocq-key-missing {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font: 500 11px/1.3 var(--sans);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, var(--sheet));
+  border: 1px solid color-mix(in srgb, var(--danger) 36%, transparent);
+}
+
+.un-ocq-key-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.un-ocq-mini-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--sheet-2);
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: color 130ms ease, border-color 130ms ease, background-color 130ms ease;
+}
+
+.un-ocq-mini-icon:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: var(--sheet);
+}
+
+.un-ocq-mini-icon.is-danger {
+  color: var(--danger);
+}
+
+.un-ocq-mini-icon.is-danger:hover {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, var(--sheet));
+}
+
+.un-ocq-key-form,
+.un-ocq-key-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.un-ocq-input {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--paper-2);
+  color: var(--ink);
+  font: 12.5px/1 var(--sans);
+  min-width: 0;
+}
+
+.un-ocq-input::placeholder {
+  color: var(--ink-dim);
+}
+
+.un-ocq-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.un-ocq-input-name {
+  flex: 0 1 160px;
+  min-width: 120px;
+}
+
+.un-ocq-input-secret {
+  flex: 1 1 220px;
+  font-family: var(--mono);
+}
+
+.un-ocq-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent);
+  color: var(--un-ocq-host-on-accent);
+  font: 600 12.5px/1 var(--sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.un-ocq-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+/* =========================================================================
+   错误 / 等待 / 空态票据 & 底部诊断元信息
+   ========================================================================= */
+
+.un-ocq-error-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 13px 16px 15px;
+  color: var(--danger);
+  font: 12.5px/1.5 var(--sans);
+  word-break: break-word;
+}
+
+.un-ocq-error-body svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.un-ocq-waiting {
+  padding: 18px 16px;
+  text-align: center;
+  font: 12.5px/1.5 var(--sans);
+  color: var(--ink-dim);
+}
+
+.un-ocq-empty {
+  display: grid;
+  gap: 12px;
+  padding: 20px 18px;
+  border-radius: 12px;
+  background: var(--sheet);
+  border: 1px dashed var(--line-2);
+}
+
+.un-ocq-empty-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.un-ocq-empty-ico {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex: none;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--sheet-2));
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+.un-ocq-empty-title {
+  margin: 0;
+  font: 600 14px/1.35 var(--sans);
+  color: var(--ink);
+}
+
+.un-ocq-empty-desc {
+  margin: 2px 0 0;
+  font: 12px/1.5 var(--sans);
+  color: var(--ink-soft);
+}
+
+.un-ocq-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 0 2px;
+  font: 11.5px/1.4 var(--mono);
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.un-ocq-foot:empty {
+  display: none;
+}
+
+.un-ocq-foot-sep {
+  opacity: 0.45;
+}
+
+/* =========================================================================
+   容器响应式断点与减少动效支持
+   ========================================================================= */
+
+@container (max-width: 580px) {
+  .un-ocq-gauges {
+    grid-template-columns: 1fr;
+    padding: 4px 16px 8px;
+  }
+
+  .un-ocq-gauge {
+    display: grid;
+    grid-template-columns: 92px 1fr;
+    grid-template-rows: auto auto;
+    align-items: center;
+    justify-items: start;
+    gap: 2px 14px;
+    padding: 10px 0;
+  }
+
+  .un-ocq-gauge + .un-ocq-gauge::before {
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: auto;
+    border-left: none;
+    border-top: 1px dashed var(--line);
+  }
+
+  .un-ocq-dial {
+    grid-row: 1 / 3;
+    width: 92px;
+    height: 70px;
+  }
+
+  .un-ocq-dial-center {
+    inset: 12px 0 0;
+  }
+
+  .un-ocq-dial-val {
+    font-size: 18px;
+  }
+
+  .un-ocq-dial-unit {
+    font-size: 10.5px;
+  }
+
+  .un-ocq-dial-sub {
+    font-size: 9.5px;
+  }
+
+  .un-ocq-gauge-head {
+    justify-content: flex-start;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .un-ocq-root *,
+  .un-ocq-root *::before,
+  .un-ocq-root *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

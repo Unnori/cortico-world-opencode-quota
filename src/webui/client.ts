@@ -1,13 +1,16 @@
 /**
- * World 页的额度面板(纯中文):
- * - 按独立 Key 聚合展示每 5 小时、每周、每月三个窗口的实时额度与重置倒计时
- * - 顶部支持「剩余额度 / 已用额度」一键切换(同步更新进度条、月度趋势图与页头徽标)
- * - 内置基于本地历史记录的月度用量 / 剩余趋势折线图,虚线明确标明为预测值;
- *   支持鼠标滚轮缩放(以光标为锚点)、左键左右拖动平移、双击或按钮还原全景,放大后横轴自动细化到日/小时刻度;
- *   在「剩余额度」模式下,预测曲线跌破 0% 时立即停在预计耗尽日,后段留出空档直至订阅重置日
+ * OpenCode 额度面板（Unnori 手账票据与 240° 精密弧形仪表主题）：
+ * - 单层票据卡 + 虚线撕口分隔（无盒中盒嵌套），全面追随 Cortico / Coopanion 宿主主题与 --accent 亮度对比度
+ * - 每把独立 Key 展示三枚 240° 弧形仪表（含弧上告警刻度、三窗口低饱和分类点缀与宿主语义状态色）
+ * - 去边框编辑感月度趋势标尺画布，支持滚轮缩放、左键拖动平移、双击还原与悬停十字读数
+ * - 零运行时 cortico/* 导入、零 innerHTML、零 document.body、全部图标来自本地 Phosphor Duotone 子集
  */
+import type { Language } from 'cortico/core/language.ts';
 import type { WebUiClientBundle, WebUiPanelContext } from 'cortico/web/shared/client-panel.ts';
 import type { DisplayMode, Window } from '../config.ts';
+import enLocale from '../locales/en.json' with { type: 'json' };
+import zhLocale from '../locales/zh.json' with { type: 'json' };
+import { svgIcon } from './icons.ts';
 import { QUOTA_PANEL, type ManagedKeyInfo, type MonthlySeries, type QuotaSnapshot, type SourceSnapshot } from './protocol.ts';
 
 const WINDOWS: readonly Window[] = ['rolling', 'weekly', 'monthly'];
@@ -18,23 +21,66 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
 const MIN_VIEW_SPAN_MS = 6 * HOUR_MS;
-/** 首条本地采样晚于周期起点超过该时长时,前段以引导虚线估算连接。 */
 const LEADIN_GAP_MS = 6 * HOUR_MS;
 
+// 240° 精密弧形仪表几何常量（圆心 (78, 68)，半径 52，150° → 390°）
+const DIAL_W = 156;
+const DIAL_H = 112;
+const DIAL_CX = 78;
+const DIAL_CY = 68;
+const DIAL_R = 52;
+const DIAL_START_DEG = 150;
+const DIAL_SWEEP_DEG = 240;
+const DIAL_ARC_LEN = 2 * Math.PI * DIAL_R * (DIAL_SWEEP_DEG / 360);
+const DIAL_ARC_PATH = describeArcPath(DIAL_CX, DIAL_CY, DIAL_R, DIAL_START_DEG, DIAL_START_DEG + DIAL_SWEEP_DEG);
+
+// 月度趋势折线画布几何常量
 const VIEW_W = 680;
-const VIEW_H = 176;
-const PAD_L = 46;
-const PAD_R = 56;
-const PAD_T = 24;
-const PAD_B = 14;
+const VIEW_H = 168;
+const PAD_L = 42;
+const PAD_R = 50;
+const PAD_T = 22;
+const PAD_B = 12;
 const PLOT_W = VIEW_W - PAD_L - PAD_R;
 const PLOT_H = VIEW_H - PAD_T - PAD_B;
 
+const EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const KEY_TONES = ['lavender', 'sky', 'sakura', 'mint', 'amber'] as const;
+const WINDOW_TONE: Record<Window, 'sky' | 'lavender' | 'mint'> = {
+  rolling: 'sky',
+  weekly: 'lavender',
+  monthly: 'mint',
+};
+
 type Severity = 'ok' | 'mid' | 'warn' | 'limit';
 type CardStatus = Severity | 'error' | 'idle';
+type LocaleMap = Record<string, string>;
 
-function windowLabel(window: Window): string {
-  return window === 'rolling' ? '每 5 小时' : window === 'weekly' ? '每周' : '每月';
+function describeArcPath(cx: number, cy: number, r: number, startDeg: number, endDeg: number): string {
+  const sRad = (startDeg * Math.PI) / 180;
+  const eRad = (endDeg * Math.PI) / 180;
+  const x1 = cx + r * Math.cos(sRad);
+  const y1 = cy + r * Math.sin(sRad);
+  const x2 = cx + r * Math.cos(eRad);
+  const y2 = cy + r * Math.sin(eRad);
+  const large = endDeg - startDeg > 180 ? 1 : 0;
+  return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+}
+
+function polarPoint(cx: number, cy: number, r: number, deg: number): [number, number] {
+  const rad = (deg * Math.PI) / 180;
+  return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+}
+
+function isZhLanguage(lang: Language | string): boolean {
+  return lang === 'zh' || lang === 'zh-Hant';
+}
+
+function fmt(template: string, vars?: Readonly<Record<string, string | number>>): string {
+  if (!vars) return template;
+  return template.replace(/\{([A-Za-z0-9_.-]+)\}/g, (raw, name: string) =>
+    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : raw,
+  );
 }
 
 function clampPercent(value: number): number {
@@ -48,11 +94,6 @@ function formatPercent(value: number): string {
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
-}
-
-function formatCnDate(ms: number): string {
-  const d = new Date(ms);
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
 function formatShortMD(ms: number): string {
@@ -69,9 +110,14 @@ function formatMDHM(ms: number): string {
   return `${formatShortMD(ms)} ${formatHM(ms)}`;
 }
 
-function duration(ms: number): string {
+function formatLocalDate(ms: number, zh: boolean): string {
+  const d = new Date(ms);
+  return zh ? `${d.getMonth() + 1}月${d.getDate()}日` : `${EN_MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+
+function formatDuration(ms: number, underOneMin: string): string {
   const minutes = Math.floor(ms / 60_000);
-  if (minutes < 1) return '不足 1m';
+  if (minutes < 1) return underOneMin;
   if (minutes < 60) return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   if (hours < 48) return `${hours}h ${pad2(minutes % 60)}m`;
@@ -88,70 +134,59 @@ function severityOf(used: number, alertAt: number, status: 'ok' | 'rate-limited'
 function worstSeverity(severities: readonly Severity[]): Severity {
   const rank: Record<Severity, number> = { ok: 0, mid: 1, warn: 2, limit: 3 };
   let worst: Severity = 'ok';
-  for (const s of severities) {
-    if (rank[s] > rank[worst]) worst = s;
+  for (const sev of severities) {
+    if (rank[sev] > rank[worst]) worst = sev;
   }
   return worst;
 }
 
-function statusLabel(status: CardStatus): string {
-  switch (status) {
-    case 'ok': return '额度充足';
-    case 'mid': return '已用过半';
-    case 'warn': return '已过告警线';
-    case 'limit': return '已达上限';
-    case 'error': return '读取失败';
-    case 'idle': return '等待读取';
+function parseRgbChannels(raw: string): [number, number, number] | null {
+  const s = raw.trim();
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
+  if (hex) {
+    const h = hex[1].length === 3 ? hex[1].split('').map((c) => c + c).join('') : hex[1];
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
   }
+  const rgb = /^rgba?\(\s*(\d+(?:\.\d+)?)\s*[, ]\s*(\d+(?:\.\d+)?)\s*[, ]\s*(\d+(?:\.\d+)?)/.exec(s);
+  if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+  return null;
+}
+
+function relativeLuminance([r, g, b]: [number, number, number]): number {
+  const lin = (v: number) => {
+    const x = v / 255;
+    return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+/** 适配宿主多套官方主题与形象衍生主题的 --accent 亮度差异，动态设置实心主按钮前景色。 */
+function syncHostAccentContrast(doc: Document, hostRoot: HTMLElement): void {
+  const win = doc.defaultView;
+  if (!win) return;
+  const accent = win.getComputedStyle(doc.documentElement).getPropertyValue('--accent');
+  const rgb = parseRgbChannels(accent);
+  hostRoot.style.setProperty(
+    '--un-ocq-host-on-accent',
+    rgb && relativeLuminance(rgb) > 0.44 ? 'var(--on-accent, #111820)' : '#ffffff',
+  );
 }
 
 function svgEl<K extends keyof SVGElementTagNameMap>(
+  doc: Document,
   tag: K,
   attrs: Record<string, string | number> = {},
   text?: string,
 ): SVGElementTagNameMap[K] {
-  const el = document.createElementNS(SVG_NS, tag);
+  const el = doc.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
   if (text !== undefined) el.textContent = text;
   return el;
 }
 
-function createIcon(paths: readonly string[], cls?: string): SVGSVGElement {
-  const svg = svgEl('svg', {
-    viewBox: '0 0 24 24',
-    fill: 'none',
-    stroke: 'currentColor',
-    'stroke-width': '1.8',
-    'stroke-linecap': 'round',
-    'stroke-linejoin': 'round',
-    'aria-hidden': 'true',
-    ...(cls ? { class: cls } : {}),
-  });
-  for (const d of paths) svg.append(svgEl('path', { d }));
-  return svg;
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
-
-const refreshIcon = () => createIcon([
-  'M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8',
-  'M3 3v5h5',
-  'M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16',
-  'M16 16h5v5',
-], 'ocq-refresh-ico');
-
-const keyIcon = () => createIcon([
-  'M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4',
-]);
-
-const clockIcon = () => createIcon([
-  'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z',
-  'M12 6v6l4 2',
-]);
-
-const alertIcon = () => createIcon([
-  'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z',
-  'M12 8v4',
-  'M12 16h.01',
-]);
 
 interface AxisTick {
   ts: number;
@@ -161,13 +196,15 @@ interface AxisTick {
   grid?: boolean;
 }
 
-/** 构造自适应横轴刻度:全景按周/日,放大后依次细化到逐日 → 12h/6h → 4h/2h/1h。 */
+/** 构造自适应横轴刻度：全景按起止/预测日/今天，缩放后细化至逐日与小时。 */
 function buildAdaptiveTicks(
   viewStart: number,
   viewEnd: number,
   monthly: MonthlySeries,
   showRemaining: boolean,
   isZoomed: boolean,
+  zh: boolean,
+  todayLabel: string,
 ): AxisTick[] {
   const viewSpan = Math.max(1, viewEnd - viewStart);
   const ratioOf = (ts: number) => (ts - viewStart) / viewSpan;
@@ -176,54 +213,51 @@ function buildAdaptiveTicks(
   const fits = (ratio: number, minDist: number, edgeMargin = 0.08): boolean =>
     ratio >= edgeMargin && ratio <= 1 - edgeMargin && placed.every((item) => Math.abs(item.ratio - ratio) >= minDist);
 
-  // 未缩放的整月视图:保留清晰的起止日、预测触顶/耗尽日、今天与均衡中间日
   if (!isZoomed && viewSpan > 14 * DAY_MS) {
     placed.push(
-      { ts: viewStart, ratio: 0, label: formatCnDate(viewStart), cls: 'ocq-axis-tick is-start' },
-      { ts: viewEnd, ratio: 1, label: formatCnDate(viewEnd), cls: 'ocq-axis-tick is-end' },
+      { ts: viewStart, ratio: 0, label: formatLocalDate(viewStart, zh), cls: 'un-ocq-tick is-start' },
+      { ts: viewEnd, ratio: 1, label: formatLocalDate(viewEnd, zh), cls: 'un-ocq-tick is-end' },
     );
     if (monthly.projectedHitAt !== null) {
       const r = ratioOf(monthly.projectedHitAt);
-      if (fits(r, 0.11, 0.11)) {
+      if (fits(r, 0.12, 0.11)) {
         placed.push({
           ts: monthly.projectedHitAt,
           ratio: r,
-          label: formatCnDate(monthly.projectedHitAt),
-          cls: `ocq-axis-tick is-hit${showRemaining ? ' is-danger' : ''}`,
+          label: formatLocalDate(monthly.projectedHitAt, zh),
+          cls: `un-ocq-tick is-hit${showRemaining ? ' is-danger' : ''}`,
         });
       }
     }
     const rNow = ratioOf(monthly.now);
     if (fits(rNow, 0.15, 0.12)) {
-      placed.push({ ts: monthly.now, ratio: rNow, label: '今天', cls: 'ocq-axis-tick' });
+      placed.push({ ts: monthly.now, ratio: rNow, label: todayLabel, cls: 'un-ocq-tick is-day' });
     }
     const rightAnchor = monthly.projectedHitAt ?? monthly.now;
     const midRight = (rightAnchor + monthly.cycleEnd) / 2;
-    if (fits(ratioOf(midRight), 0.16, 0.12)) {
-      placed.push({ ts: midRight, ratio: ratioOf(midRight), label: formatCnDate(midRight), cls: 'ocq-axis-tick' });
+    if (fits(ratioOf(midRight), 0.17, 0.12)) {
+      placed.push({ ts: midRight, ratio: ratioOf(midRight), label: formatLocalDate(midRight, zh), cls: 'un-ocq-tick' });
     }
     const midLeft = (monthly.cycleStart + monthly.now) / 2;
-    if (fits(ratioOf(midLeft), 0.16, 0.12)) {
-      placed.push({ ts: midLeft, ratio: ratioOf(midLeft), label: formatCnDate(midLeft), cls: 'ocq-axis-tick' });
+    if (fits(ratioOf(midLeft), 0.17, 0.12)) {
+      placed.push({ ts: midLeft, ratio: ratioOf(midLeft), label: formatLocalDate(midLeft, zh), cls: 'un-ocq-tick' });
     }
     return placed;
   }
 
-  // 缩放后的精细自适应刻度:先放入可视区内的预测耗尽/触顶日作为高亮锚点
   if (monthly.projectedHitAt !== null && monthly.projectedHitAt >= viewStart && monthly.projectedHitAt <= viewEnd) {
     const r = ratioOf(monthly.projectedHitAt);
     if (r >= 0.05 && r <= 0.95) {
-      const hitLbl = viewSpan <= 4 * DAY_MS ? formatMDHM(monthly.projectedHitAt) : formatCnDate(monthly.projectedHitAt);
+      const hitLbl = viewSpan <= 4 * DAY_MS ? formatMDHM(monthly.projectedHitAt) : formatLocalDate(monthly.projectedHitAt, zh);
       placed.push({
         ts: monthly.projectedHitAt,
         ratio: r,
         label: hitLbl,
-        cls: `ocq-axis-tick is-hit${showRemaining ? ' is-danger' : ''}`,
+        cls: `un-ocq-tick is-hit${showRemaining ? ' is-danger' : ''}`,
       });
     }
   }
 
-  // 根据可视跨度选择对齐本地时钟的步长
   const candidates: Array<{ ts: number; isMidnight: boolean }> = [];
   if (viewSpan > 4 * DAY_MS) {
     const stepDays = viewSpan > 16 * DAY_MS ? 4 : viewSpan > 8 * DAY_MS ? 2 : 1;
@@ -261,12 +295,12 @@ function buildAdaptiveTicks(
     const r = ratioOf(item.ts);
     if (!fits(r, minGap, 0.04)) continue;
     let label: string;
-    let cls = 'ocq-axis-tick';
+    let cls = 'un-ocq-tick';
     if (viewSpan > 4 * DAY_MS) {
       label = formatShortMD(item.ts);
     } else if (item.isMidnight) {
       label = `${formatShortMD(item.ts)} 00:00`;
-      cls = 'ocq-axis-tick is-day';
+      cls = 'un-ocq-tick is-day';
       shownDateOnce = true;
     } else if (!shownDateOnce) {
       label = formatMDHM(item.ts);
@@ -277,14 +311,13 @@ function buildAdaptiveTicks(
     placed.push({ ts: item.ts, ratio: r, label, cls, grid: true });
   }
 
-  // 若极端情况下可视刻度过少,补起止两端
   if (placed.length < 2) {
     const edgeFmt = viewSpan <= 4 * DAY_MS ? formatMDHM : formatShortMD;
     if (placed.every((p) => p.ratio > 0.16)) {
-      placed.push({ ts: viewStart, ratio: 0, label: edgeFmt(viewStart), cls: 'ocq-axis-tick is-start' });
+      placed.push({ ts: viewStart, ratio: 0, label: edgeFmt(viewStart), cls: 'un-ocq-tick is-start' });
     }
     if (placed.every((p) => p.ratio < 0.84)) {
-      placed.push({ ts: viewEnd, ratio: 1, label: edgeFmt(viewEnd), cls: 'ocq-axis-tick is-end' });
+      placed.push({ ts: viewEnd, ratio: 1, label: edgeFmt(viewEnd), cls: 'un-ocq-tick is-end' });
     }
   }
 
@@ -292,14 +325,12 @@ function buildAdaptiveTicks(
 }
 
 interface HoverEval {
-  /** actual=本地实测; leadin=首条记录前的引导估算虚线; forecast=未来预测虚线; gap=剩余模式下跌破 0% 后的预测空档期 */
   kind: 'actual' | 'leadin' | 'forecast' | 'gap';
   used: number;
   rem: number;
   plotYVal: number;
 }
 
-/** 根据时间戳插值计算悬停处对应的实测 / 引导估算 / 预测 / 空档值。 */
 function evalSeriesAt(ts: number, monthly: MonthlySeries, showRemaining: boolean): HoverEval | null {
   if (ts < monthly.cycleStart || ts > monthly.cycleEnd) return null;
   if (ts <= monthly.now) {
@@ -311,9 +342,7 @@ function evalSeriesAt(ts: number, monthly: MonthlySeries, showRemaining: boolean
         const span = Math.max(1, pts[0]!.ts - monthly.cycleStart);
         const ratio = Math.max(0, Math.min(1, (ts - monthly.cycleStart) / span));
         used = pts[0]!.used * ratio;
-        if (pts[0]!.ts - monthly.cycleStart > LEADIN_GAP_MS) {
-          kind = 'leadin';
-        }
+        if (pts[0]!.ts - monthly.cycleStart > LEADIN_GAP_MS) kind = 'leadin';
       } else if (ts === pts[0]!.ts) {
         used = pts[0]!.used;
       } else {
@@ -336,7 +365,6 @@ function evalSeriesAt(ts: number, monthly: MonthlySeries, showRemaining: boolean
     return { kind, used: cleanUsed, rem: cleanRem, plotYVal: showRemaining ? cleanRem : cleanUsed };
   }
 
-  // 预测区间 (ts > now)
   if (showRemaining && (monthly.currentUsed >= 100 || (monthly.projectedHitAt !== null && ts > monthly.projectedHitAt))) {
     return { kind: 'gap', used: 100, rem: 0, plotYVal: 0 };
   }
@@ -355,16 +383,18 @@ interface Viewport {
   end: number;
 }
 
-/** 交互式月度趋势折线图控制器:支持滚轮缩放、左键拖动平移、双击/按钮还原与悬停十字读数。 */
-class TrendChartView {
+/** 去边框编辑感月度趋势标尺画布控制器：滚轮缩放、左键平移、双击还原与悬停读数。 */
+class LedgerTrendView {
   readonly el: HTMLDivElement;
-  private readonly titleEl: HTMLDivElement;
-  private readonly subEl: HTMLDivElement;
-  private readonly zoomResetBtn: HTMLButtonElement;
+  private readonly titleText: HTMLSpanElement;
+  private readonly cycleEl: HTMLSpanElement;
+  private readonly paceEl: HTMLSpanElement;
+  private readonly zoomBtn: HTMLButtonElement;
+  private readonly zoomText: HTMLSpanElement;
   private readonly chartWrap: HTMLDivElement;
   private readonly svg: SVGSVGElement;
   private readonly hoverTip: HTMLDivElement;
-  private readonly axisInner: HTMLDivElement;
+  private readonly rulerInner: HTMLDivElement;
   private readonly avgEl: HTMLDivElement;
   private readonly legendEl: HTMLDivElement;
 
@@ -380,61 +410,61 @@ class TrendChartView {
   private dragOriginEnd = 0;
 
   constructor(
+    private readonly doc: Document,
     private readonly h: WebUiPanelContext['ui']['h'],
     signal: AbortSignal,
+    private readonly tr: (key: string, vars?: Readonly<Record<string, string | number>>) => string,
+    private readonly zh: boolean,
   ) {
-    this.el = h('div', 'ocq-trend');
+    this.el = h('div', 'un-ocq-trend');
     this.el.hidden = true;
 
-    const head = h('div', 'ocq-trend-head');
-    const left = h('div', 'ocq-trend-left');
-    const titleRow = h('div', 'ocq-trend-title-row');
-    this.titleEl = h('div', 'ocq-trend-title');
-    titleRow.append(this.titleEl);
-    this.subEl = h('div', 'ocq-trend-sub');
-    left.append(titleRow, this.subEl);
+    const head = h('div', 'un-ocq-trend-head');
+    const left = h('div', 'un-ocq-trend-left');
+    const titleWrap = h('span', 'un-ocq-trend-title');
+    this.titleText = h('span');
+    titleWrap.append(svgIcon(doc, 'chart-line-up', 15), this.titleText);
+    this.cycleEl = h('span', 'un-ocq-trend-cycle');
+    this.paceEl = h('span', 'un-ocq-trend-pace');
+    left.append(titleWrap, this.cycleEl, this.paceEl);
 
-    const actions = h('div', 'ocq-trend-actions');
-    this.zoomResetBtn = h('button', 'ocq-zoom-reset', '重置缩放');
-    this.zoomResetBtn.type = 'button';
-    this.zoomResetBtn.hidden = true;
-    this.zoomResetBtn.addEventListener('click', () => this.resetZoom(), { signal });
+    this.zoomBtn = h('button', 'un-ocq-zoom-pill');
+    this.zoomBtn.type = 'button';
+    this.zoomBtn.hidden = true;
+    this.zoomText = h('span');
+    this.zoomBtn.append(svgIcon(doc, 'arrow-counter-clockwise', 12), this.zoomText);
+    this.zoomBtn.addEventListener('click', () => this.resetZoom(), { signal });
+    head.append(left, this.zoomBtn);
 
-    const note = h('span', 'ocq-trend-note');
-    note.append(h('span', 'ocq-dash-sample'), h('span', '', '虚线为预测值'));
-    actions.append(this.zoomResetBtn, note);
-    head.append(left, actions);
-
-    this.chartWrap = h('div', 'ocq-chart-wrap');
-    this.svg = svgEl('svg', {
-      class: 'ocq-chart-svg',
+    this.chartWrap = h('div', 'un-ocq-chart-wrap');
+    this.svg = svgEl(doc, 'svg', {
+      class: 'un-ocq-chart-svg',
       viewBox: `0 0 ${VIEW_W} ${VIEW_H}`,
       role: 'img',
     });
-    this.hoverTip = h('div', 'ocq-hover-tip');
+    this.hoverTip = h('div', 'un-ocq-hover-tip');
     this.hoverTip.hidden = true;
     this.chartWrap.append(this.svg, this.hoverTip);
 
-    const axis = h('div', 'ocq-chart-axis');
-    this.axisInner = h('div');
-    this.axisInner.style.position = 'absolute';
-    this.axisInner.style.inset = `0 ${((PAD_R / VIEW_W) * 100).toFixed(2)}% 0 ${((PAD_L / VIEW_W) * 100).toFixed(2)}%`;
-    axis.append(this.axisInner);
+    const ruler = h('div', 'un-ocq-ruler');
+    this.rulerInner = h('div', 'un-ocq-ruler-inner');
+    this.rulerInner.style.left = `${((PAD_L / VIEW_W) * 100).toFixed(2)}%`;
+    this.rulerInner.style.right = `${((PAD_R / VIEW_W) * 100).toFixed(2)}%`;
+    ruler.append(this.rulerInner);
 
-    const foot = h('div', 'ocq-chart-foot');
-    this.avgEl = h('div', 'ocq-chart-avg');
-    this.legendEl = h('div', 'ocq-chart-legend');
+    const foot = h('div', 'un-ocq-trend-foot');
+    this.avgEl = h('div', 'un-ocq-avg');
+    this.legendEl = h('div', 'un-ocq-legend');
     foot.append(this.avgEl, this.legendEl);
 
-    this.el.append(head, this.chartWrap, axis, foot);
+    this.el.append(head, this.chartWrap, ruler, foot);
     this.bindInteractions(signal);
   }
 
   private isZoomed(): boolean {
     if (!this.viewport) return false;
     const full = this.viewport.cycleEnd - this.viewport.cycleStart;
-    const cur = this.viewport.end - this.viewport.start;
-    return cur < full * 0.995;
+    return this.viewport.end - this.viewport.start < full * 0.995;
   }
 
   private resetZoom(): void {
@@ -458,11 +488,9 @@ class TrendChartView {
   }
 
   private bindInteractions(signal: AbortSignal): void {
-    // 鼠标滚轮缩放(以光标位置为锚点);在 100% 全景且向下滚时不拦截页面滚动
     this.chartWrap.addEventListener('wheel', (ev) => {
       if (!this.monthly || !this.viewport) return;
-      const zoomingOut = ev.deltaY > 0;
-      if (zoomingOut && !this.isZoomed()) return;
+      if (ev.deltaY > 0 && !this.isZoomed()) return;
       ev.preventDefault();
 
       const ratio = this.pointerToRatio(ev.clientX) ?? 0.5;
@@ -494,7 +522,6 @@ class TrendChartView {
       this.render();
     }, { passive: false, signal });
 
-    // 左键按下拖动平移(放大后可用;移动超过 2px 再进入拖动状态,避免吞掉双击还原)
     this.chartWrap.addEventListener('pointerdown', (ev) => {
       if (ev.button !== 0 || !this.viewport || !this.isZoomed()) return;
       ev.preventDefault();
@@ -513,7 +540,7 @@ class TrendChartView {
           this.dragging = true;
           this.hoverTs = null;
           this.chartWrap.classList.add('is-grabbing');
-          try { this.chartWrap.setPointerCapture(ev.pointerId); } catch { /* 某些测试环境无 pointer capture */ }
+          try { this.chartWrap.setPointerCapture(ev.pointerId); } catch { /* 环境不支持时忽略 */ }
         }
         const rect = this.chartWrap.getBoundingClientRect();
         const plotPx = rect.width * (PLOT_W / VIEW_W);
@@ -557,8 +584,9 @@ class TrendChartView {
         try { this.chartWrap.releasePointerCapture(ev.pointerId); } catch { /* 忽略 */ }
       }
     };
-    window.addEventListener('pointerup', endDrag, { signal });
-    window.addEventListener('pointercancel', endDrag, { signal });
+    const win = this.doc.defaultView ?? window;
+    win.addEventListener('pointerup', endDrag, { signal });
+    win.addEventListener('pointercancel', endDrag, { signal });
 
     this.chartWrap.addEventListener('pointerleave', () => {
       if (this.dragging) return;
@@ -568,7 +596,6 @@ class TrendChartView {
       }
     }, { signal });
 
-    // 双击一键还原全景
     this.chartWrap.addEventListener('dblclick', () => {
       if (this.isZoomed()) this.resetZoom();
     }, { signal });
@@ -584,7 +611,6 @@ class TrendChartView {
       return;
     }
     this.el.hidden = false;
-    // 同一计费周期内保留用户当前的缩放/平移视口,换新周期才重置
     if (!this.viewport || this.viewport.cycleStart !== monthly.cycleStart || this.viewport.cycleEnd !== monthly.cycleEnd) {
       this.viewport = {
         cycleStart: monthly.cycleStart,
@@ -601,7 +627,10 @@ class TrendChartView {
     const viewport = this.viewport;
     if (!monthly || !viewport) return;
 
+    const doc = this.doc;
     const h = this.h;
+    const tr = this.tr;
+    const zh = this.zh;
     const showRemaining = this.mode === 'remaining';
     const zoomed = this.isZoomed();
     const viewStart = viewport.start;
@@ -610,51 +639,48 @@ class TrendChartView {
 
     const currentUsed = clampPercent(monthly.currentUsed);
     const currentRem = clampPercent(100 - currentUsed);
-    const startStr = formatCnDate(monthly.cycleStart);
-    const endStr = formatCnDate(monthly.cycleEnd);
+    const startStr = formatLocalDate(monthly.cycleStart, zh);
+    const endStr = formatLocalDate(monthly.cycleEnd, zh);
 
-    // 1. 头部文字 + 缩放重置按钮
-    this.titleEl.textContent = showRemaining
-      ? `本月剩余 ${formatPercent(currentRem)}%`
-      : `本月已用 ${formatPercent(currentUsed)}%`;
+    this.titleText.textContent = showRemaining
+      ? tr('panel.trend.titleRemaining', { pct: formatPercent(currentRem) })
+      : tr('panel.trend.titleUsed', { pct: formatPercent(currentUsed) });
+    this.cycleEl.textContent = tr('panel.trend.cycle', { start: startStr, end: endStr });
 
-    this.subEl.replaceChildren(h('span', '', `周期 ${startStr} – ${endStr} · ${endStr} 重置`));
     let paceText = '';
-    let paceTone = '';
+    let paceCls = 'un-ocq-trend-pace';
     if (currentUsed >= 100) {
-      paceText = '· 本月额度已用尽';
-      paceTone = ' is-danger';
+      paceText = tr('panel.trend.paceDepleted');
+      paceCls += ' is-danger';
     } else if (monthly.projectedHitAt !== null) {
-      const hitDate = formatCnDate(monthly.projectedHitAt);
+      const date = formatLocalDate(monthly.projectedHitAt, zh);
       paceText = showRemaining
-        ? `· 按当前速度，预计 ${hitDate} 耗尽（跌破 0%）`
-        : `· 按当前速度，预计 ${hitDate} 触顶（达 100%）`;
-      paceTone = showRemaining ? ' is-danger' : '';
+        ? tr('panel.trend.paceHitRemaining', { date })
+        : tr('panel.trend.paceHitUsed', { date });
+      if (showRemaining) paceCls += ' is-danger';
     } else if (monthly.dailyRate > 0 && monthly.projectedEndUsed !== null) {
       const endRem = Math.max(0, Math.round((100 - monthly.projectedEndUsed) * 10) / 10);
       paceText = showRemaining
-        ? `· 按当前速度，周期末预计剩余 ${formatPercent(endRem)}%`
-        : `· 按当前速度，周期末预计已用 ${formatPercent(monthly.projectedEndUsed)}%`;
-      paceTone = ' is-ok';
+        ? tr('panel.trend.paceEndRemaining', { pct: formatPercent(endRem) })
+        : tr('panel.trend.paceEndUsed', { pct: formatPercent(monthly.projectedEndUsed) });
+      paceCls += ' is-ok';
     } else {
-      paceText = '· 本周期暂无明显消耗，产生用量后自动预测';
-      paceTone = ' is-ok';
+      paceText = tr('panel.trend.paceCalm');
+      paceCls += ' is-ok';
     }
-    this.subEl.append(h('span', `ocq-trend-pace${paceTone}`, paceText));
+    this.paceEl.className = paceCls;
+    this.paceEl.textContent = paceText;
 
     this.chartWrap.classList.toggle('is-zoomed', zoomed);
     if (zoomed) {
       const rangeFmt = viewSpan <= 4 * DAY_MS ? formatMDHM : formatShortMD;
-      this.zoomResetBtn.textContent = `${rangeFmt(viewStart)} – ${rangeFmt(viewEnd)} · 重置缩放`;
-      this.zoomResetBtn.hidden = false;
+      this.zoomText.textContent = tr('panel.trend.zoomReset', { start: rangeFmt(viewStart), end: rangeFmt(viewEnd) });
+      this.zoomBtn.hidden = false;
     } else {
-      this.zoomResetBtn.hidden = true;
+      this.zoomBtn.hidden = true;
     }
 
-    // 2. 构建自适应横轴刻度(先算刻度,方便在缩放时同步画精细竖向网格线)
-    const ticks = buildAdaptiveTicks(viewStart, viewEnd, monthly, showRemaining, zoomed);
-
-    // 3. 坐标映射
+    const ticks = buildAdaptiveTicks(viewStart, viewEnd, monthly, showRemaining, zoomed, zh, tr('panel.trend.today'));
     const xOf = (ts: number): number => PAD_L + ((ts - viewStart) / viewSpan) * PLOT_W;
     const inPlotX = (x: number): boolean => x >= PAD_L - 2 && x <= PAD_L + PLOT_W + 2;
 
@@ -675,101 +701,92 @@ class TrendChartView {
     }
     const yOf = (val: number): number => PAD_T + (1 - Math.max(0, Math.min(yMax, val)) / yMax) * PLOT_H;
 
-    // 4. 重绘 SVG
     const svg = this.svg;
     svg.replaceChildren();
-    svg.setAttribute('aria-label', showRemaining ? '本月剩余额度趋势与预测折线图' : '本月已用额度趋势与预测折线图');
+    svg.setAttribute('aria-label', showRemaining ? tr('panel.trend.ariaRemaining') : tr('panel.trend.ariaUsed'));
 
-    const uid = `ocq-c${this.cardIndex}-${showRemaining ? 'r' : 'u'}`;
-    const defs = svgEl('defs');
-
-    const clipPath = svgEl('clipPath', { id: `${uid}-clip` });
-    clipPath.append(svgEl('rect', { x: PAD_L, y: PAD_T - 8, width: PLOT_W, height: PLOT_H + 16 }));
+    const uid = `un-ocq-c${this.cardIndex}-${showRemaining ? 'r' : 'u'}`;
+    const defs = svgEl(doc, 'defs');
+    const clipPath = svgEl(doc, 'clipPath', { id: `${uid}-clip` });
+    clipPath.append(svgEl(doc, 'rect', { x: PAD_L, y: PAD_T - 8, width: PLOT_W, height: PLOT_H + 16 }));
     defs.append(clipPath);
 
-    const actualGrad = svgEl('linearGradient', { id: `${uid}-act`, x1: '0', y1: '0', x2: '0', y2: '1' });
+    const actualGrad = svgEl(doc, 'linearGradient', { id: `${uid}-act`, x1: '0', y1: '0', x2: '0', y2: '1' });
     actualGrad.append(
-      svgEl('stop', { offset: '0%', 'stop-color': 'var(--ok)', 'stop-opacity': '0.22' }),
-      svgEl('stop', { offset: '100%', 'stop-color': 'var(--ok)', 'stop-opacity': '0.01' }),
+      svgEl(doc, 'stop', { offset: '0%', 'stop-color': 'var(--accent)', 'stop-opacity': '0.18' }),
+      svgEl(doc, 'stop', { offset: '100%', 'stop-color': 'var(--accent)', 'stop-opacity': '0.01' }),
     );
     defs.append(actualGrad);
 
-    const forecastGrad = svgEl('linearGradient', { id: `${uid}-fc`, x1: '0', y1: '0', x2: '0', y2: '1' });
+    const forecastColor = showRemaining && monthly.projectedHitAt !== null ? 'var(--danger)' : 'var(--warn)';
+    const forecastGrad = svgEl(doc, 'linearGradient', { id: `${uid}-fc`, x1: '0', y1: '0', x2: '0', y2: '1' });
     forecastGrad.append(
-      svgEl('stop', { offset: '0%', 'stop-color': 'var(--warn)', 'stop-opacity': '0.18' }),
-      svgEl('stop', { offset: '100%', 'stop-color': 'var(--warn)', 'stop-opacity': '0.02' }),
+      svgEl(doc, 'stop', { offset: '0%', 'stop-color': forecastColor, 'stop-opacity': '0.14' }),
+      svgEl(doc, 'stop', { offset: '100%', 'stop-color': forecastColor, 'stop-opacity': '0.01' }),
     );
     defs.append(forecastGrad);
-
-    const hatch = svgEl('pattern', {
-      id: `${uid}-hatch`,
-      width: '8',
-      height: '8',
-      patternUnits: 'userSpaceOnUse',
-      patternTransform: 'rotate(45)',
-    });
-    hatch.append(svgEl('line', {
-      x1: '0', y1: '0', x2: '0', y2: '8',
-      stroke: 'var(--warn)', 'stroke-opacity': '0.12', 'stroke-width': '1.5',
-    }));
-    defs.append(hatch);
     svg.append(defs);
 
-    // 水平网格线与 Y 轴刻度
     const yZero = yOf(0);
     for (const tick of yTicks) {
       const y = yOf(tick);
       const isRefLimit = showRemaining ? tick === 0 : tick === 100;
-      svg.append(svgEl('line', {
+      svg.append(svgEl(doc, 'line', {
         x1: PAD_L,
         y1: y,
         x2: PAD_L + PLOT_W,
         y2: y,
         class: isRefLimit
-          ? `ocq-chart-limit-line${showRemaining && (monthly.projectedHitAt !== null || currentUsed >= 100) ? ' is-zero-hit' : ''}`
-          : 'ocq-chart-grid',
+          ? `un-ocq-limit-line${showRemaining && (monthly.projectedHitAt !== null || currentUsed >= 100) ? ' is-zero-hit' : ''}`
+          : 'un-ocq-grid-dot',
       }));
-      svg.append(svgEl('text', {
+      svg.append(svgEl(doc, 'text', {
         x: PAD_L - 8,
         y: y + 3.5,
         'text-anchor': 'end',
-        class: 'ocq-chart-ylabel',
+        class: 'un-ocq-ylabel',
       }, `${tick}%`));
     }
 
-    // 缩放时的细腻竖向时间网格线
     if (zoomed) {
       for (const tick of ticks) {
         if (!tick.grid) continue;
         const x = PAD_L + tick.ratio * PLOT_W;
-        svg.append(svgEl('line', { x1: x, y1: PAD_T, x2: x, y2: yZero, class: 'ocq-chart-vgrid' }));
+        svg.append(svgEl(doc, 'line', { x1: x, y1: PAD_T, x2: x, y2: yZero, class: 'un-ocq-vgrid' }));
       }
     }
 
-    // 裁剪后的绘图区(防止缩放/平移时折线溢出 Y 轴或右边界)
-    const plotG = svgEl('g', { 'clip-path': `url(#${uid}-clip)` });
-
+    const plotG = svgEl(doc, 'g', { 'clip-path': `url(#${uid}-clip)` });
+    const startVal = showRemaining ? 100 : 0;
     const xNow = xOf(monthly.now);
     if (inPlotX(xNow)) {
-      plotG.append(svgEl('line', { x1: xNow, y1: PAD_T, x2: xNow, y2: yZero, class: 'ocq-chart-vguide' }));
+      plotG.append(svgEl(doc, 'line', { x1: xNow, y1: PAD_T, x2: xNow, y2: yZero, class: 'un-ocq-vguide' }));
     }
 
-    const xHit = monthly.projectedHitAt !== null ? xOf(monthly.projectedHitAt) : null;
-    if (xHit !== null && inPlotX(xHit)) {
-      plotG.append(svgEl('line', { x1: xHit, y1: PAD_T, x2: xHit, y2: yZero, class: 'ocq-chart-vguide is-hit' }));
-    }
-
-    const valOf = (used: number) => (showRemaining ? clampPercent(100 - used) : clampPercent(used));
-    const startVal = showRemaining ? 100 : 0;
-    const pts = monthly.points.map((p) => ({ ts: p.ts, x: xOf(p.ts), y: yOf(valOf(p.used)), used: p.used }));
     const xStart = xOf(monthly.cycleStart);
     const yStart = yOf(startVal);
     const xEnd = xOf(monthly.cycleEnd);
+    const xHit = monthly.projectedHitAt !== null ? xOf(monthly.projectedHitAt) : null;
+    const usedMergedAtEnd = !showRemaining
+      && monthly.projectedEndUsed !== null
+      && xHit !== null
+      && monthly.projectedHitAt !== null
+      && inPlotX(xHit)
+      && inPlotX(xEnd)
+      && Math.abs(xEnd - xHit) < 22
+      && Math.abs(yOf(endUsedVal) - yOf(100)) < 16;
+
+    if (xHit !== null && inPlotX(xHit)) {
+      const guideX = usedMergedAtEnd ? xEnd : xHit;
+      plotG.append(svgEl(doc, 'line', { x1: guideX, y1: PAD_T, x2: guideX, y2: yZero, class: 'un-ocq-vguide is-hit' }));
+    }
+
+    const valOf = (used: number) => (showRemaining ? clampPercent(100 - used) : clampPercent(used));
+    const pts = monthly.points.map((p) => ({ ts: p.ts, x: xOf(p.ts), y: yOf(valOf(p.used)), used: p.used }));
 
     if (pts.length > 0 && pts[0]!.ts - monthly.cycleStart > LEADIN_GAP_MS) {
-      plotG.append(svgEl('line', {
-        x1: xStart, y1: yStart, x2: pts[0]!.x, y2: pts[0]!.y,
-        class: 'ocq-chart-leadin',
+      plotG.append(svgEl(doc, 'line', {
+        x1: xStart, y1: yStart, x2: pts[0]!.x, y2: pts[0]!.y, class: 'un-ocq-leadin',
       }));
     }
 
@@ -778,16 +795,16 @@ class TrendChartView {
       const areaD = `M ${pts[0]!.x.toFixed(1)} ${yZero.toFixed(1)} `
         + pts.map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')
         + ` L ${pts[pts.length - 1]!.x.toFixed(1)} ${yZero.toFixed(1)} Z`;
-      plotG.append(svgEl('path', { d: areaD, fill: `url(#${uid}-act)` }));
-      plotG.append(svgEl('polyline', { points: polyPts, class: 'ocq-chart-actual' }));
+      plotG.append(svgEl(doc, 'path', { d: areaD, fill: `url(#${uid}-act)` }));
+      plotG.append(svgEl(doc, 'polyline', { points: polyPts, class: 'un-ocq-actual' }));
     } else if (pts.length === 1) {
       const areaD = `M ${xStart.toFixed(1)} ${yZero.toFixed(1)} L ${xStart.toFixed(1)} ${yStart.toFixed(1)} L ${pts[0]!.x.toFixed(1)} ${pts[0]!.y.toFixed(1)} L ${pts[0]!.x.toFixed(1)} ${yZero.toFixed(1)} Z`;
-      plotG.append(svgEl('path', { d: areaD, fill: `url(#${uid}-act)`, opacity: '0.55' }));
+      plotG.append(svgEl(doc, 'path', { d: areaD, fill: `url(#${uid}-act)`, opacity: '0.55' }));
     }
 
     const yNow = yOf(valOf(currentUsed));
-    // 标注层放在 clip 之外(但只画锚点处于可见区内的文字),避免文字被顶部/边缘硬裁
-    const labelG = svgEl('g');
+    const dotG = svgEl(doc, 'g');
+    const labelG = svgEl(doc, 'g');
 
     if (showRemaining) {
       if (currentUsed >= 100) {
@@ -795,142 +812,158 @@ class TrendChartView {
         const gapEnd = Math.min(PAD_L + PLOT_W, xEnd);
         const gapW = Math.max(0, gapEnd - gapStart);
         if (gapW > 2) {
-          plotG.append(svgEl('rect', { x: gapStart, y: yZero - 5, width: gapW, height: 5, class: 'ocq-chart-gap-band' }));
+          plotG.append(svgEl(doc, 'rect', { x: gapStart, y: yZero - 5, width: gapW, height: 5, class: 'un-ocq-gap-band' }));
           if (gapW >= 120) {
-            const gapDays = Math.max(1, Math.ceil((monthly.cycleEnd - monthly.now) / DAY_MS));
-            labelG.append(svgEl('text', {
-              x: gapStart + gapW / 2,
-              y: yZero - 12,
-              'text-anchor': 'middle',
-              class: 'ocq-chart-gap-label',
-            }, `空档约 ${gapDays} 天 · 至 ${endStr} 重置`));
+            const days = Math.max(1, Math.ceil((monthly.cycleEnd - monthly.now) / DAY_MS));
+            labelG.append(svgEl(doc, 'text', {
+              x: gapStart + gapW / 2, y: yZero - 11, 'text-anchor': 'middle', class: 'un-ocq-gap-label',
+            }, tr('panel.trend.gapLabel', { days, end: endStr })));
           }
         }
         if (inPlotX(xNow)) {
           const labelX = Math.max(PAD_L + 30, Math.min(PAD_L + PLOT_W - 30, xNow));
-          labelG.append(svgEl('text', {
-            x: labelX, y: yZero - 14, 'text-anchor': 'middle', class: 'ocq-chart-callout is-danger',
-          }, '已耗尽 0%'));
+          labelG.append(svgEl(doc, 'text', {
+            x: labelX, y: yZero - 14, 'text-anchor': 'middle', class: 'un-ocq-callout is-danger',
+          }, tr('panel.trend.depletedZero')));
         }
       } else if (xHit !== null && monthly.projectedHitAt !== null) {
         const fcArea = `M ${xNow.toFixed(1)} ${yZero.toFixed(1)} L ${xNow.toFixed(1)} ${yNow.toFixed(1)} L ${xHit.toFixed(1)} ${yZero.toFixed(1)} Z`;
-        plotG.append(svgEl('path', { d: fcArea, fill: `url(#${uid}-fc)` }));
-        plotG.append(svgEl('path', { d: fcArea, fill: `url(#${uid}-hatch)` }));
-        plotG.append(svgEl('line', {
-          x1: xNow, y1: yNow, x2: xHit, y2: yZero,
-          class: 'ocq-chart-forecast',
+        plotG.append(svgEl(doc, 'path', { d: fcArea, fill: `url(#${uid}-fc)` }));
+        plotG.append(svgEl(doc, 'line', {
+          x1: xNow, y1: yNow, x2: xHit, y2: yZero, class: 'un-ocq-forecast is-danger',
         }));
 
         const gapStart = Math.max(PAD_L, xHit);
         const gapEnd = Math.min(PAD_L + PLOT_W, xEnd);
         const gapW = Math.max(0, gapEnd - gapStart);
         if (gapW > 2) {
-          plotG.append(svgEl('rect', { x: gapStart, y: yZero - 5, width: gapW, height: 5, class: 'ocq-chart-gap-band' }));
+          plotG.append(svgEl(doc, 'rect', { x: gapStart, y: yZero - 5, width: gapW, height: 5, class: 'un-ocq-gap-band' }));
           if (gapW >= 120) {
-            const gapDays = Math.max(1, Math.round((monthly.cycleEnd - monthly.projectedHitAt) / DAY_MS));
-            labelG.append(svgEl('text', {
-              x: gapStart + gapW / 2,
-              y: yZero - 12,
-              'text-anchor': 'middle',
-              class: 'ocq-chart-gap-label',
-            }, `空档约 ${gapDays} 天 · 至 ${endStr} 重置`));
+            const days = Math.max(1, Math.round((monthly.cycleEnd - monthly.projectedHitAt) / DAY_MS));
+            labelG.append(svgEl(doc, 'text', {
+              x: gapStart + gapW / 2, y: yZero - 11, 'text-anchor': 'middle', class: 'un-ocq-gap-label',
+            }, tr('panel.trend.gapLabel', { days, end: endStr })));
           }
         }
 
         if (inPlotX(xHit)) {
-          plotG.append(svgEl('circle', { cx: xHit, cy: yZero, r: 4.5, class: 'ocq-chart-dot-hit is-danger' }));
-          const hasRightRoom = PAD_L + PLOT_W - xHit >= 110;
-          const calloutX = hasRightRoom ? xHit + 8 : Math.max(PAD_L + 60, xHit - 8);
-          const calloutY = Math.max(PAD_T + 14, Math.min(yZero - 38, yNow - 10));
-          labelG.append(svgEl('text', {
-            x: calloutX,
-            y: calloutY,
-            'text-anchor': hasRightRoom ? 'start' : 'end',
-            class: 'ocq-chart-callout is-danger',
-          }, `预计 ${formatCnDate(monthly.projectedHitAt)} 耗尽`));
+          dotG.append(svgEl(doc, 'circle', { cx: xHit, cy: yZero, r: 4, class: 'un-ocq-dot-hit is-danger' }));
+          const hasRightRoom = PAD_L + PLOT_W - xHit >= 106;
+          const calloutX = hasRightRoom ? xHit + 8 : Math.max(PAD_L + 56, xHit - 8);
+          const calloutY = Math.max(PAD_T + 12, Math.min(yZero - 34, yNow - 10));
+          labelG.append(svgEl(doc, 'text', {
+            x: calloutX, y: calloutY, 'text-anchor': hasRightRoom ? 'start' : 'end', class: 'un-ocq-callout is-danger',
+          }, tr('panel.trend.calloutHitRemaining', { date: formatLocalDate(monthly.projectedHitAt, zh) })));
         }
       } else if (monthly.projectedEndUsed !== null) {
         const remEnd = Math.max(0, Math.round((100 - monthly.projectedEndUsed) * 10) / 10);
         const yEnd = yOf(remEnd);
         const fcArea = `M ${xNow.toFixed(1)} ${yZero.toFixed(1)} L ${xNow.toFixed(1)} ${yNow.toFixed(1)} L ${xEnd.toFixed(1)} ${yEnd.toFixed(1)} L ${xEnd.toFixed(1)} ${yZero.toFixed(1)} Z`;
-        plotG.append(svgEl('path', { d: fcArea, fill: `url(#${uid}-fc)` }));
-        plotG.append(svgEl('line', {
-          x1: xNow, y1: yNow, x2: xEnd, y2: yEnd,
-          class: 'ocq-chart-forecast',
-        }));
+        plotG.append(svgEl(doc, 'path', { d: fcArea, fill: `url(#${uid}-fc)` }));
+        plotG.append(svgEl(doc, 'line', { x1: xNow, y1: yNow, x2: xEnd, y2: yEnd, class: 'un-ocq-forecast' }));
         if (inPlotX(xEnd)) {
-          plotG.append(svgEl('circle', { cx: xEnd, cy: yEnd, r: 4, class: 'ocq-chart-dot-end' }));
-          labelG.append(svgEl('text', {
-            x: xEnd,
-            y: Math.max(PAD_T + 10, yEnd - 17),
-            'text-anchor': 'end',
-            class: 'ocq-chart-callout',
-          }, `预计剩 ${formatPercent(remEnd)}%`));
+          dotG.append(svgEl(doc, 'circle', { cx: xEnd, cy: yEnd, r: 3.5, class: 'un-ocq-dot-end' }));
+          labelG.append(svgEl(doc, 'text', {
+            x: xEnd, y: Math.max(PAD_T + 10, yEnd - 14), 'text-anchor': 'end', class: 'un-ocq-callout',
+          }, tr('panel.trend.calloutEndRemaining', { pct: formatPercent(remEnd) })));
         }
       }
     } else if (monthly.projectedEndUsed !== null) {
       const yEnd = yOf(endUsedVal);
       const fcArea = `M ${xNow.toFixed(1)} ${yZero.toFixed(1)} L ${xNow.toFixed(1)} ${yNow.toFixed(1)} L ${xEnd.toFixed(1)} ${yEnd.toFixed(1)} L ${xEnd.toFixed(1)} ${yZero.toFixed(1)} Z`;
-      plotG.append(svgEl('path', { d: fcArea, fill: `url(#${uid}-fc)` }));
-      plotG.append(svgEl('path', { d: fcArea, fill: `url(#${uid}-hatch)` }));
-      plotG.append(svgEl('line', {
-        x1: xNow, y1: yNow, x2: xEnd, y2: yEnd,
-        class: 'ocq-chart-forecast',
-      }));
-      if (xHit !== null && monthly.projectedHitAt !== null && inPlotX(xHit)) {
-        const yLimit = yOf(100);
-        plotG.append(svgEl('circle', { cx: xHit, cy: yLimit, r: 4.5, class: 'ocq-chart-dot-hit' }));
-        const hitLabelX = Math.max(PAD_L + 44, Math.min(PAD_L + PLOT_W - 64, xHit));
-        labelG.append(svgEl('text', {
-          x: hitLabelX,
-          y: yLimit - 11,
-          'text-anchor': 'middle',
-          class: 'ocq-chart-callout',
-        }, `预计 ${formatCnDate(monthly.projectedHitAt)} 触顶`));
-      }
-      if (inPlotX(xEnd)) {
-        plotG.append(svgEl('circle', { cx: xEnd, cy: yEnd, r: 4, class: 'ocq-chart-dot-end' }));
-        labelG.append(svgEl('text', {
-          x: xEnd + 4,
-          y: Math.max(PAD_T + 10, yEnd - 10),
+      plotG.append(svgEl(doc, 'path', { d: fcArea, fill: `url(#${uid}-fc)` }));
+      plotG.append(svgEl(doc, 'line', { x1: xNow, y1: yNow, x2: xEnd, y2: yEnd, class: 'un-ocq-forecast' }));
+
+      const hitVisible = xHit !== null && monthly.projectedHitAt !== null && inPlotX(xHit);
+      const endVisible = inPlotX(xEnd);
+      const yLimit = yOf(100);
+      // 触顶日紧邻周期末（如预计 101%）时，合并为单点单标签，避免双圆点与双文字重影
+      const mergedAtEnd = usedMergedAtEnd;
+
+      if (mergedAtEnd) {
+        dotG.append(svgEl(doc, 'circle', { cx: xEnd, cy: yEnd, r: 4, class: 'un-ocq-dot-hit' }));
+        const hitText = tr('panel.trend.calloutHitUsed', { date: formatLocalDate(monthly.projectedHitAt!, zh) });
+        labelG.append(svgEl(doc, 'text', {
+          x: xEnd,
+          y: Math.max(PAD_T + 12, yEnd - 11),
           'text-anchor': 'end',
-          class: 'ocq-chart-callout',
-        }, `预计 ${formatPercent(endUsedVal)}%`));
+          class: 'un-ocq-callout',
+        }, `${hitText} · ${formatPercent(endUsedVal)}%`));
+      } else {
+        const endLabelY = Math.max(PAD_T + 12, yEnd - 10);
+        const endLabelLeft = xEnd - 78;
+
+        if (hitVisible) {
+          dotG.append(svgEl(doc, 'circle', { cx: xHit!, cy: yLimit, r: 4, class: 'un-ocq-dot-hit' }));
+          const hitLabelX = Math.max(PAD_L + 48, Math.min(PAD_L + PLOT_W - 56, xHit!));
+          let hitLabelY = yLimit - 10;
+          let hitAnchor: 'middle' | 'end' = 'middle';
+          let finalHitX = hitLabelX;
+
+          // 与右侧期末标签在水平和垂直方向同时接近时，将触顶标注翻到 100% 参考线下方避让
+          const nearEndHoriz = endVisible && hitLabelX + 56 > endLabelLeft;
+          const nearEndVert = endVisible && Math.abs(hitLabelY - endLabelY) < 18;
+          if (nearEndHoriz && nearEndVert) {
+            hitLabelY = Math.min(yZero - 6, yLimit + 18);
+            if (PAD_L + PLOT_W - xHit! < 58) {
+              hitAnchor = 'end';
+              finalHitX = Math.max(PAD_L + 96, xHit! - 4);
+            }
+          }
+
+          labelG.append(svgEl(doc, 'text', {
+            x: finalHitX,
+            y: hitLabelY,
+            'text-anchor': hitAnchor,
+            class: 'un-ocq-callout',
+          }, tr('panel.trend.calloutHitUsed', { date: formatLocalDate(monthly.projectedHitAt!, zh) })));
+        }
+
+        if (endVisible) {
+          dotG.append(svgEl(doc, 'circle', { cx: xEnd, cy: yEnd, r: 3.5, class: 'un-ocq-dot-end' }));
+          labelG.append(svgEl(doc, 'text', {
+            x: xEnd,
+            y: endLabelY,
+            'text-anchor': 'end',
+            class: 'un-ocq-callout',
+          }, tr('panel.trend.calloutEndUsed', { pct: formatPercent(endUsedVal) })));
+        }
       }
     }
 
     if (inPlotX(xNow)) {
-      plotG.append(svgEl('circle', { cx: xNow, cy: yNow, r: 4.5, class: 'ocq-chart-dot-actual' }));
+      dotG.append(svgEl(doc, 'circle', { cx: xNow, cy: yNow, r: 4, class: 'un-ocq-dot-actual' }));
     }
 
-    // 悬停十字准线与悬浮读数提示
     if (this.hoverTs !== null && !this.dragging) {
       const hx = xOf(this.hoverTs);
       const info = evalSeriesAt(this.hoverTs, monthly, showRemaining);
       if (info && inPlotX(hx)) {
         const hy = yOf(info.plotYVal);
         const isEstimated = info.kind !== 'actual';
-        plotG.append(svgEl('line', { x1: hx, y1: PAD_T, x2: hx, y2: yZero, class: 'ocq-chart-hover-line' }));
-        plotG.append(svgEl('circle', {
+        plotG.append(svgEl(doc, 'line', { x1: hx, y1: PAD_T, x2: hx, y2: yZero, class: 'un-ocq-hover-line' }));
+        dotG.append(svgEl(doc, 'circle', {
           cx: hx,
           cy: hy,
-          r: isEstimated ? 5 : 4,
-          class: `ocq-chart-hover-dot is-${info.kind}${isEstimated ? ' is-dashed' : ''}`,
+          r: isEstimated ? 4.5 : 3.8,
+          class: `un-ocq-hover-dot is-${info.kind}${isEstimated ? ' is-dashed' : ''}`,
         }));
 
-        const tsText = formatMDHM(this.hoverTs);
+        const ts = formatMDHM(this.hoverTs);
+        const used = formatPercent(info.used);
+        const rem = formatPercent(info.rem);
         if (info.kind === 'gap') {
-          this.hoverTip.textContent = `${tsText} · 预测空档期（预计已耗尽 0% · 预测值非实测）`;
+          this.hoverTip.textContent = tr('panel.trend.hoverGap', { ts });
         } else if (isEstimated) {
           this.hoverTip.textContent = showRemaining
-            ? `${tsText} · 预测剩余 ${formatPercent(info.rem)}%（已用 ${formatPercent(info.used)}% · 预测值非实测）`
-            : `${tsText} · 预测已用 ${formatPercent(info.used)}%（剩 ${formatPercent(info.rem)}% · 预测值非实测）`;
+            ? tr('panel.trend.hoverEstRemaining', { ts, rem, used })
+            : tr('panel.trend.hoverEstUsed', { ts, used, rem });
         } else {
           this.hoverTip.textContent = showRemaining
-            ? `${tsText} · 实际剩余 ${formatPercent(info.rem)}%（已用 ${formatPercent(info.used)}%）`
-            : `${tsText} · 实际已用 ${formatPercent(info.used)}%（剩 ${formatPercent(info.rem)}%）`;
+            ? tr('panel.trend.hoverActualRemaining', { ts, rem, used })
+            : tr('panel.trend.hoverActualUsed', { ts, used, rem });
         }
-        this.hoverTip.className = isEstimated ? `ocq-hover-tip is-estimate is-${info.kind}` : 'ocq-hover-tip';
+        this.hoverTip.className = isEstimated ? `un-ocq-hover-tip is-estimate is-${info.kind}` : 'un-ocq-hover-tip';
         this.hoverTip.hidden = false;
         const pctX = (hx / VIEW_W) * 100;
         if (pctX > 56) {
@@ -947,61 +980,60 @@ class TrendChartView {
       this.hoverTip.hidden = true;
     }
 
-    svg.append(plotG, labelG);
+    svg.append(plotG, dotG, labelG);
 
-    // 5. 更新底部时间轴胶囊条
-    this.axisInner.replaceChildren();
+    this.rulerInner.replaceChildren();
     for (const tick of ticks) {
       const el = h('span', tick.cls, tick.label);
       el.style.left = `${(tick.ratio * 100).toFixed(2)}%`;
-      this.axisInner.append(el);
+      this.rulerInner.append(el);
     }
 
-    // 6. 更新底栏速率与图例
     this.avgEl.replaceChildren(
-      h('span', '', '日均消耗'),
-      h('strong', '', `${formatPercent(monthly.dailyRate)}%`),
-      h('span', '', monthly.sampleCount >= 2 ? `（基于本地 ${monthly.sampleCount} 条记录）` : '（按本周期已用估算）'),
-      h('span', 'ocq-zoom-hint', zoomed ? '· 左键拖动 / 双击还原' : '· 滚轮缩放'),
+      h('span', 'un-ocq-avg-val', tr('panel.trend.dailyAvg', { rate: formatPercent(monthly.dailyRate) })),
+      h('span', '', monthly.sampleCount >= 2 ? tr('panel.trend.samples', { count: monthly.sampleCount }) : tr('panel.trend.estimated')),
+      h('span', '', `· ${zoomed ? tr('panel.trend.zoomHintZoomed') : tr('panel.trend.zoomHintDefault')}`),
     );
 
     this.legendEl.replaceChildren();
     const addLegend = (cls: string, label: string) => {
-      const item = h('span', 'ocq-legend-item');
-      item.append(h('span', `ocq-legend-swatch${cls ? ` ${cls}` : ''}`), h('span', '', label));
+      const item = h('span', 'un-ocq-legend-item');
+      item.append(h('span', `un-ocq-swatch${cls ? ` ${cls}` : ''}`), h('span', '', label));
       this.legendEl.append(item);
     };
-    addLegend('', showRemaining ? '实际余量' : '实际用量');
-    addLegend('is-forecast', '预测趋势（虚线）');
-    addLegend('is-limit', showRemaining ? '0% 耗尽线' : '月度上限 100%');
+    addLegend('', tr('panel.trend.legendActual'));
+    addLegend('is-forecast', tr('panel.trend.legendForecast'));
+    addLegend('is-limit', showRemaining ? tr('panel.trend.legendLimitRemaining') : tr('panel.trend.legendLimitUsed'));
   }
 }
 
-interface TileRefs {
+interface GaugeRefs {
   window: Window;
   el: HTMLDivElement;
-  badge: HTMLSpanElement;
+  horizonPill: HTMLSpanElement;
+  alertTag: HTMLSpanElement;
+  dialSvg: SVGSVGElement;
+  arcFill: SVGPathElement;
+  arcMark: SVGLineElement;
+  arcMarkTitle: SVGTitleElement;
   valNum: HTMLSpanElement;
   sub: HTMLSpanElement;
-  track: HTMLDivElement;
-  fill: HTMLDivElement;
-  mark: HTMLDivElement;
   foot: HTMLDivElement;
   resetText: HTMLSpanElement;
   resetsAt: string;
   status: 'ok' | 'rate-limited';
 }
 
-interface CardRefs {
-  el: HTMLDivElement;
+interface TicketRefs {
+  el: HTMLElement;
   statusPill: HTMLSpanElement;
   statusText: HTMLSpanElement;
   timeEl: HTMLSpanElement;
   staleBanner: HTMLDivElement | null;
   staleText: HTMLSpanElement | null;
   errorText: HTMLSpanElement | null;
-  tiles: TileRefs[];
-  trend: TrendChartView | null;
+  gauges: GaugeRefs[];
+  trend: LedgerTrendView | null;
 }
 
 function structureSignature(sources: readonly SourceSnapshot[]): string {
@@ -1017,44 +1049,53 @@ function keysSignature(keys: readonly ManagedKeyInfo[]): string {
   return keys.map((k) => `${k.secret}|${k.label}|${k.keyHint ?? ''}|${k.envDefault ? '1' : '0'}`).join('||');
 }
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export const quotaPanel = {
   mount(ctx: WebUiPanelContext): void {
+    const doc = ctx.root.ownerDocument;
     const { ui } = ctx;
+    const zh = isZhLanguage(ctx.language);
+    const baseDict: LocaleMap = zh ? zhLocale : enLocale;
+    let dict: LocaleMap = { ...baseDict };
+    const tr = (key: string, vars?: Readonly<Record<string, string | number>>): string => fmt(dict[key] ?? baseDict[key] ?? key, vars);
+
     let snapshot: QuotaSnapshot | null = null;
     let displayMode: DisplayMode = ctx.memo.get<string>('displayMode', 'used') === 'remaining' ? 'remaining' : 'used';
-    let busy = false;
+    let loadSeq = 0;
     let keySaving = false;
     let modeEpoch = 0;
     let renderedSig = '';
     let renderedKeysSig = '';
-    let renderedCards: CardRefs[] = [];
-    let keysPanelOpen = false;
-    let keysOpenTouched = false;
+    let renderedTickets: TicketRefs[] = [];
+    let keysTrayOpen = false;
     let editingSecret: string | null = null;
 
-    const root = ui.h('div', 'ocq-root');
+    const root = ui.h('div', 'un-ocq-root');
     ctx.root.append(root);
+    syncHostAccentContrast(doc, root);
 
-    // 顶部栏:标题 + 去重/多 Key 提示 + 显示模式切换 + 密钥管理 + 立即刷新
-    const toolbar = ui.h('div', 'ocq-toolbar');
-    const head = ui.h('div', 'ocq-head');
-    const titleRow = ui.h('div', 'ocq-title-row');
-    const title = ui.h('h3', 'ocq-title', '订阅额度');
-    const headBadge = ui.h('span', 'ocq-head-badge');
-    headBadge.hidden = true;
-    titleRow.append(title, headBadge);
-    const subtitle = ui.h('p', 'ocq-subtitle', '每 5 小时、每周、每月三个窗口的实时额度、重置倒计时与月度趋势预测。');
-    head.append(titleRow, subtitle);
+    if (typeof MutationObserver !== 'undefined') {
+      const observer = new MutationObserver(() => syncHostAccentContrast(doc, root));
+      observer.observe(doc.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-color-mode', 'data-theme-scheme', 'style'],
+      });
+      ctx.own({ dispose: () => observer.disconnect() });
+    }
 
-    const controls = ui.h('div', 'ocq-controls');
-    const modeSwitch = ui.segmented(
+    // 顶部精简控制栏
+    const bar = ui.h('div', 'un-ocq-bar');
+    const barLeft = ui.h('div', 'un-ocq-bar-left');
+    const heading = ui.h('h3', 'un-ocq-heading', tr('panel.headTitle'));
+    const headPill = ui.h('span', 'un-ocq-pill');
+    headPill.dataset.tone = 'lavender';
+    headPill.hidden = true;
+    barLeft.append(heading, headPill);
+
+    const controls = ui.h('div', 'un-ocq-controls');
+    const makeModeSwitch = () => ui.segmented(
       [
-        { value: 'remaining', label: '剩余额度' },
-        { value: 'used', label: '已用额度' },
+        { value: 'remaining', label: tr('panel.mode.remaining') },
+        { value: 'used', label: tr('panel.mode.used') },
       ],
       {
         value: displayMode,
@@ -1062,80 +1103,90 @@ export const quotaPanel = {
         onSelect: (value) => void switchDisplayMode(value === 'remaining' ? 'remaining' : 'used'),
       },
     );
+    let modeSwitch = makeModeSwitch();
 
-    const keysToggleBtn = ui.h('button', 'ocq-keys-btn');
-    keysToggleBtn.type = 'button';
-    const keysToggleLbl = ui.h('span', '', '管理密钥');
-    keysToggleBtn.append(keyIcon(), keysToggleLbl);
-    keysToggleBtn.addEventListener('click', () => {
-      keysOpenTouched = true;
-      keysPanelOpen = !keysPanelOpen;
-      if (!keysPanelOpen) editingSecret = null;
-      syncKeysVisibility();
+    const keysBtn = ui.h('button', 'un-ocq-btn');
+    keysBtn.type = 'button';
+    const keysBtnLbl = ui.h('span', '', tr('panel.btn.keys'));
+    keysBtn.append(svgIcon(doc, 'key', 14), keysBtnLbl);
+    keysBtn.addEventListener('click', () => {
+      keysTrayOpen = !keysTrayOpen;
+      if (!keysTrayOpen) editingSecret = null;
+      syncTrayVisibility();
     }, { signal: ctx.signal });
 
-    const refreshBtn = ui.h('button', 'ocq-refresh');
+    const refreshBtn = ui.h('button', 'un-ocq-icon-btn');
     refreshBtn.type = 'button';
-    const refreshLbl = ui.h('span', '', '立即刷新');
-    refreshBtn.append(refreshIcon(), refreshLbl);
+    refreshBtn.title = tr('panel.btn.refreshTitle');
+    refreshBtn.setAttribute('aria-label', tr('panel.btn.refreshTitle'));
+    refreshBtn.append(svgIcon(doc, 'arrows-clockwise', 15));
     refreshBtn.addEventListener('click', () => void load('read'), { signal: ctx.signal });
 
-    controls.append(modeSwitch.el, keysToggleBtn, refreshBtn);
-    toolbar.append(head, controls);
+    controls.append(modeSwitch.el, keysBtn, refreshBtn);
+    bar.append(barLeft, controls);
 
-    // 密钥管理卡片(支持新增、改名、更换、移除;实际密钥由框架写入本部署 .env,页面只显示脱敏尾标)
-    const keysPanel = ui.h('section', 'ocq-keys-panel');
-    keysPanel.hidden = true;
+    // 可折叠密钥管理票据托盘（有 Key 时按需展开）
+    const keysTray = ui.h('section', 'un-ocq-ticket is-tray');
+    keysTray.hidden = true;
 
-    const keysHead = ui.h('div', 'ocq-keys-head');
-    const keysTitleWrap = ui.h('div', 'ocq-keys-title-wrap');
-    keysTitleWrap.append(
-      ui.h('div', 'ocq-keys-title', 'OpenCode Go 密钥管理'),
-      ui.h('div', 'ocq-keys-desc', '密钥由 Cortico 框架隔离保存于本部署 .env（仅本人可读），不写入 config.json；页面只展示脱敏尾标。'),
-    );
-    const keysCloseBtn = ui.h('button', 'ocq-keys-close', '收起');
-    keysCloseBtn.type = 'button';
-    keysCloseBtn.addEventListener('click', () => {
-      keysOpenTouched = true;
-      keysPanelOpen = false;
+    const trayHead = ui.h('div', 'un-ocq-tray-head');
+    const trayHeadText = ui.h('div');
+    const trayTitle = ui.h('h4', 'un-ocq-tray-title', tr('panel.keys.title'));
+    const trayDesc = ui.h('p', 'un-ocq-tray-desc', tr('panel.keys.desc'));
+    trayHeadText.append(trayTitle, trayDesc);
+
+    const trayCloseBtn = ui.h('button', 'un-ocq-mini-icon');
+    trayCloseBtn.type = 'button';
+    trayCloseBtn.title = tr('panel.btn.collapse');
+    trayCloseBtn.setAttribute('aria-label', tr('panel.btn.collapse'));
+    trayCloseBtn.append(svgIcon(doc, 'x', 14));
+    trayCloseBtn.addEventListener('click', () => {
+      keysTrayOpen = false;
       editingSecret = null;
-      syncKeysVisibility();
+      syncTrayVisibility();
     }, { signal: ctx.signal });
-    keysHead.append(keysTitleWrap, keysCloseBtn);
+    trayHead.append(trayHeadText, trayCloseBtn);
 
-    const keyListBox = ui.h('div', 'ocq-key-list');
+    const keyListBox = ui.h('div', 'un-ocq-key-list');
     keyListBox.hidden = true;
 
-    const addForm = ui.h('form', 'ocq-key-form');
-    const addLabelInput = ui.h('input', 'ocq-input ocq-input-name');
-    addLabelInput.type = 'text';
-    addLabelInput.maxLength = 40;
-    addLabelInput.placeholder = '名称（可选，如 主力 Key）';
-    addLabelInput.autocomplete = 'off';
-
-    const addKeyInput = ui.h('input', 'ocq-input ocq-input-secret');
-    addKeyInput.type = 'password';
-    addKeyInput.placeholder = '粘贴 OpenCode Go API Key';
-    addKeyInput.autocomplete = 'new-password';
-    addKeyInput.spellcheck = false;
-
-    const addSubmitBtn = ui.h('button', 'ocq-btn-primary', '添加并查询');
-    addSubmitBtn.type = 'submit';
-
-    addForm.append(addLabelInput, addKeyInput, addSubmitBtn);
-    addForm.addEventListener('submit', (ev) => {
-      ev.preventDefault();
-      void handleAddKey();
-    }, { signal: ctx.signal });
-
     const keyMsg = ui.msgline();
-    keysPanel.append(keysHead, keyListBox, addForm, keyMsg);
+
+    function buildAddForm(onSuccessCloseTray: boolean): HTMLFormElement {
+      const form = ui.h('form', 'un-ocq-key-form');
+      const labelIn = ui.h('input', 'un-ocq-input un-ocq-input-name');
+      labelIn.type = 'text';
+      labelIn.maxLength = 40;
+      labelIn.placeholder = tr('panel.keys.labelPlaceholder');
+      labelIn.autocomplete = 'off';
+
+      const secretIn = ui.h('input', 'un-ocq-input un-ocq-input-secret');
+      secretIn.type = 'password';
+      secretIn.placeholder = tr('panel.keys.secretPlaceholder');
+      secretIn.autocomplete = 'new-password';
+      secretIn.spellcheck = false;
+
+      const submitBtn = ui.h('button', 'un-ocq-btn-primary');
+      submitBtn.type = 'submit';
+      const submitLbl = ui.h('span', '', tr('panel.btn.addAndCheck'));
+      submitBtn.append(svgIcon(doc, 'plus', 14), submitLbl);
+
+      form.append(labelIn, secretIn, submitBtn);
+      form.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        void handleAddKey(labelIn, secretIn, submitBtn, submitLbl, onSuccessCloseTray);
+      }, { signal: ctx.signal });
+      return form;
+    }
+
+    let trayAddForm = buildAddForm(true);
+    keysTray.append(trayHead, keyListBox, trayAddForm, keyMsg);
 
     const message = ui.msgline();
-    const cardsBox = ui.h('div', 'ocq-cards');
-    const footer = ui.h('div', 'ocq-footer');
+    const ticketsBox = ui.h('div', 'un-ocq-tickets');
+    const footBar = ui.h('div', 'un-ocq-foot');
 
-    root.append(toolbar, keysPanel, message, cardsBox, footer);
+    root.append(bar, keysTray, message, ticketsBox, footBar);
 
     function showToast(text: string, tone?: 'ok' | 'bad'): void {
       if (typeof ui.toast === 'function') ui.toast(text, tone);
@@ -1146,69 +1197,104 @@ export const quotaPanel = {
       keyMsg.classList.toggle('bad', bad);
     }
 
-    function syncKeysVisibility(): void {
+    function applyLocaleOverlay(overlay?: Record<string, string>): void {
+      const next = overlay ? { ...baseDict, ...overlay } : { ...baseDict };
+      if (JSON.stringify(next) === JSON.stringify(dict)) return;
+      dict = next;
+      heading.textContent = tr('panel.headTitle');
+      trayTitle.textContent = tr('panel.keys.title');
+      trayDesc.textContent = tr('panel.keys.desc');
+      refreshBtn.title = tr('panel.btn.refreshTitle');
+      refreshBtn.setAttribute('aria-label', tr('panel.btn.refreshTitle'));
+      trayCloseBtn.title = tr('panel.btn.collapse');
+      trayCloseBtn.setAttribute('aria-label', tr('panel.btn.collapse'));
+      const rebuiltSeg = makeModeSwitch();
+      modeSwitch.el.replaceWith(rebuiltSeg.el);
+      modeSwitch = rebuiltSeg;
+      const rebuilt = buildAddForm(true);
+      trayAddForm.replaceWith(rebuilt);
+      trayAddForm = rebuilt;
+      renderedSig = '';
+      renderedKeysSig = '';
+    }
+
+    function syncTrayVisibility(): void {
       const count = snapshot?.managedKeys.length ?? 0;
-      keysPanel.hidden = !keysPanelOpen;
-      keysToggleBtn.classList.toggle('is-open', keysPanelOpen);
-      keysToggleBtn.setAttribute('aria-expanded', String(keysPanelOpen));
-      keysToggleLbl.textContent = count > 0 ? `管理密钥 (${count})` : '添加密钥';
-      keysCloseBtn.hidden = count === 0;
+      const showTray = count > 0 && keysTrayOpen;
+      keysTray.hidden = !showTray;
+      keysBtn.hidden = count === 0;
+      keysBtn.classList.toggle('is-active', showTray);
+      keysBtn.setAttribute('aria-expanded', String(showTray));
+      keysBtnLbl.textContent = count > 0 ? tr('panel.btn.keysCount', { count }) : tr('panel.btn.addKey');
     }
 
     function applySnapshot(nextSnap: QuotaSnapshot): void {
+      applyLocaleOverlay(nextSnap.localeOverlay);
       snapshot = { ...nextSnap, displayMode };
-      if (!keysOpenTouched) {
-        keysPanelOpen = nextSnap.managedKeys.length === 0;
-      }
+      if (nextSnap.managedKeys.length === 0) keysTrayOpen = false;
       paintAll();
     }
 
-    async function handleAddKey(): Promise<void> {
+    async function handleAddKey(
+      labelIn: HTMLInputElement,
+      secretIn: HTMLInputElement,
+      submitBtn: HTMLButtonElement,
+      submitLbl: HTMLSpanElement,
+      closeTray: boolean,
+    ): Promise<void> {
       if (keySaving) return;
-      const rawKey = addKeyInput.value.trim();
-      const rawLabel = addLabelInput.value.trim();
+      const rawKey = secretIn.value.trim();
+      const rawLabel = labelIn.value.trim();
       if (!rawKey) {
-        setKeyNotice('请先粘贴 OpenCode Go API Key。', true);
-        addKeyInput.focus();
+        if (closeTray) setKeyNotice(tr('panel.keys.pasteFirst'), true);
+        else {
+          message.textContent = tr('panel.keys.pasteFirst');
+          message.classList.add('bad');
+        }
+        secretIn.focus();
         return;
       }
       keySaving = true;
-      addLabelInput.disabled = true;
-      addKeyInput.disabled = true;
-      addSubmitBtn.disabled = true;
-      addSubmitBtn.textContent = '保存并读取中…';
+      const lock = ui.disable(labelIn, secretIn, submitBtn);
+      submitLbl.textContent = tr('panel.btn.saving');
       setKeyNotice('');
+      message.textContent = '';
+      message.classList.remove('bad');
       try {
         const nextSnap = await ctx.invoke<QuotaSnapshot>('addKey', [rawLabel, rawKey]);
         if (ctx.signal.aborted) return;
-        addLabelInput.value = '';
-        addKeyInput.value = '';
-        keysOpenTouched = true;
-        keysPanelOpen = false;
+        labelIn.value = '';
+        secretIn.value = '';
+        if (closeTray) keysTrayOpen = false;
         editingSecret = null;
         applySnapshot(nextSnap);
-        setKeyNotice('');
-        showToast('已安全写入本部署 .env 并刷新额度', 'ok');
+        showToast(tr('panel.keys.toastAdded'), 'ok');
         void ctx.refresh();
       } catch (error) {
         if (ctx.signal.aborted) return;
         const text = errorText(error);
-        setKeyNotice(text, true);
+        if (closeTray) setKeyNotice(text, true);
+        else {
+          message.textContent = text;
+          message.classList.add('bad');
+        }
         showToast(text, 'bad');
       } finally {
         keySaving = false;
-        if (!ctx.signal.aborted) {
-          addLabelInput.disabled = false;
-          addKeyInput.disabled = false;
-          addSubmitBtn.disabled = false;
-          addSubmitBtn.textContent = '添加并查询';
-        }
+        lock.dispose();
+        if (!ctx.signal.aborted) submitLbl.textContent = tr('panel.btn.addAndCheck');
       }
     }
 
-    async function handleUpdateKey(secret: string, label: string, newKey: string): Promise<void> {
+    async function handleUpdateKey(
+      secret: string,
+      label: string,
+      newKey: string,
+      saveBtn: HTMLButtonElement,
+    ): Promise<void> {
       if (keySaving) return;
       keySaving = true;
+      const lock = ui.disable(saveBtn);
       setKeyNotice('');
       try {
         const nextSnap = await ctx.invoke<QuotaSnapshot>('updateKey', [secret, label, newKey]);
@@ -1216,7 +1302,7 @@ export const quotaPanel = {
         editingSecret = null;
         renderedKeysSig = '';
         applySnapshot(nextSnap);
-        showToast(newKey ? '密钥已更新并刷新额度' : '名称已保存', 'ok');
+        showToast(newKey ? tr('panel.keys.toastUpdated') : tr('panel.keys.toastRenamed'), 'ok');
         void ctx.refresh();
       } catch (error) {
         if (ctx.signal.aborted) return;
@@ -1225,32 +1311,31 @@ export const quotaPanel = {
         showToast(text, 'bad');
       } finally {
         keySaving = false;
+        lock.dispose();
       }
     }
 
-    async function handleRemoveKey(info: ManagedKeyInfo): Promise<void> {
+    async function handleRemoveKey(info: ManagedKeyInfo, rmBtn: HTMLButtonElement): Promise<void> {
       if (keySaving) return;
       let confirmed = true;
       if (typeof ui.confirm === 'function') {
         confirmed = await ui.confirm({
-          title: `移除密钥「${info.label}」？`,
-          body: `将停止监控环境变量 ${info.secret} 对应的额度（本地历史文件保留，重新添加同把 Key 可自动衔接）。`,
+          title: tr('panel.keys.confirmRemoveTitle', { label: info.label }),
+          body: tr('panel.keys.confirmRemoveBody', { secret: info.secret }),
           danger: true,
         });
       }
       if (!confirmed || ctx.signal.aborted) return;
       keySaving = true;
+      const lock = ui.disable(rmBtn);
       setKeyNotice('');
       try {
         const nextSnap = await ctx.invoke<QuotaSnapshot>('removeKey', [info.secret]);
         if (ctx.signal.aborted) return;
         if (editingSecret === info.secret) editingSecret = null;
         renderedKeysSig = '';
-        if (nextSnap.managedKeys.length === 0) {
-          keysOpenTouched = false;
-        }
         applySnapshot(nextSnap);
-        showToast(`已移除「${info.label}」`, 'ok');
+        showToast(tr('panel.keys.toastRemoved', { label: info.label }), 'ok');
         void ctx.refresh();
       } catch (error) {
         if (ctx.signal.aborted) return;
@@ -1259,6 +1344,7 @@ export const quotaPanel = {
         showToast(text, 'bad');
       } finally {
         keySaving = false;
+        lock.dispose();
       }
     }
 
@@ -1271,23 +1357,31 @@ export const quotaPanel = {
       if (!keys.length) return;
 
       for (const info of keys) {
-        const item = ui.h('div', 'ocq-key-row');
-        const main = ui.h('div', 'ocq-key-row-main');
+        const row = ui.h('div', 'un-ocq-key-row');
+        const top = ui.h('div', 'un-ocq-key-row-top');
 
-        const infoCol = ui.h('div', 'ocq-key-row-info');
+        const infoCol = ui.h('div', 'un-ocq-key-info');
         infoCol.append(
-          ui.h('span', 'ocq-key-row-label', info.label),
-          ui.h('span', 'ocq-key-row-env', info.secret),
+          ui.h('span', 'un-ocq-key-label', info.label),
+          ui.h('span', 'un-ocq-key-env', info.secret),
           info.keyHint
-            ? ui.h('span', 'ocq-key-hint', info.keyHint)
-            : ui.h('span', 'ocq-key-missing', '未读到值'),
-          ...(info.envDefault ? [ui.h('span', 'ocq-key-env-tag', '来自部署 .env')] : []),
+            ? ui.h('span', 'un-ocq-mask', info.keyHint)
+            : ui.h('span', 'un-ocq-key-missing', tr('panel.keys.missingVal')),
         );
+        if (info.envDefault) {
+          const envPill = ui.h('span', 'un-ocq-pill', tr('panel.keys.envDefaultTag'));
+          envPill.dataset.tone = 'mint';
+          infoCol.append(envPill);
+        }
 
-        const acts = ui.h('div', 'ocq-key-row-acts');
+        const acts = ui.h('div', 'un-ocq-key-acts');
         const isEditing = editingSecret === info.secret;
-        const editBtn = ui.h('button', 'ocq-btn-sm', isEditing ? '取消' : '编辑 / 更换');
+        const editBtn = ui.h('button', 'un-ocq-mini-icon');
         editBtn.type = 'button';
+        const editTip = isEditing ? tr('panel.btn.cancel') : tr('panel.btn.edit');
+        editBtn.title = editTip;
+        editBtn.setAttribute('aria-label', editTip);
+        editBtn.append(svgIcon(doc, isEditing ? 'x' : 'pencil-simple', 14));
         editBtn.addEventListener('click', () => {
           editingSecret = isEditing ? null : info.secret;
           setKeyNotice('');
@@ -1296,188 +1390,215 @@ export const quotaPanel = {
         acts.append(editBtn);
 
         if (!info.envDefault) {
-          const rmBtn = ui.h('button', 'ocq-btn-sm is-danger', '移除');
+          const rmBtn = ui.h('button', 'un-ocq-mini-icon is-danger');
           rmBtn.type = 'button';
-          rmBtn.addEventListener('click', () => void handleRemoveKey(info), { signal: ctx.signal });
+          rmBtn.title = tr('panel.btn.remove');
+          rmBtn.setAttribute('aria-label', tr('panel.btn.remove'));
+          rmBtn.append(svgIcon(doc, 'trash', 14));
+          rmBtn.addEventListener('click', () => void handleRemoveKey(info, rmBtn), { signal: ctx.signal });
           acts.append(rmBtn);
         }
 
-        main.append(infoCol, acts);
-        item.append(main);
+        top.append(infoCol, acts);
+        row.append(top);
 
         if (isEditing) {
-          const editForm = ui.h('form', 'ocq-key-edit');
-          const nameIn = ui.h('input', 'ocq-input ocq-input-name');
+          const editForm = ui.h('form', 'un-ocq-key-edit');
+          const nameIn = ui.h('input', 'un-ocq-input un-ocq-input-name');
           nameIn.type = 'text';
           nameIn.maxLength = 40;
           nameIn.value = info.label;
-          nameIn.placeholder = '显示名称';
+          nameIn.placeholder = tr('panel.keys.editNamePlaceholder');
 
-          const keyIn = ui.h('input', 'ocq-input ocq-input-secret');
+          const keyIn = ui.h('input', 'un-ocq-input un-ocq-input-secret');
           keyIn.type = 'password';
-          keyIn.placeholder = '留空不改密钥；粘贴新 API Key 即替换';
+          keyIn.placeholder = tr('panel.keys.rotatePlaceholder');
           keyIn.autocomplete = 'new-password';
           keyIn.spellcheck = false;
 
-          const saveBtn = ui.h('button', 'ocq-btn-primary', '保存');
+          const saveBtn = ui.h('button', 'un-ocq-btn-primary', tr('panel.btn.save'));
           saveBtn.type = 'submit';
           editForm.append(nameIn, keyIn, saveBtn);
           editForm.addEventListener('submit', (ev) => {
             ev.preventDefault();
-            void handleUpdateKey(info.secret, nameIn.value.trim(), keyIn.value.trim());
+            void handleUpdateKey(info.secret, nameIn.value.trim(), keyIn.value.trim(), saveBtn);
           }, { signal: ctx.signal });
-          item.append(editForm);
+          row.append(editForm);
         }
 
-        keyListBox.append(item);
+        keyListBox.append(row);
       }
     }
 
-    function setLoading(loading: boolean): void {
+    function setRefreshLoading(loading: boolean): void {
       refreshBtn.disabled = loading;
       refreshBtn.classList.toggle('is-loading', loading);
       refreshBtn.setAttribute('aria-busy', String(loading));
-      refreshLbl.textContent = loading ? '读取中…' : '立即刷新';
+      const label = loading ? tr('panel.btn.refreshBusy') : tr('panel.btn.refreshTitle');
+      refreshBtn.title = label;
+      refreshBtn.setAttribute('aria-label', label);
     }
 
     function paintCountdowns(): void {
       const now = Date.now();
-      for (const card of renderedCards) {
-        for (const tile of card.tiles) {
-          const resetMs = Date.parse(tile.resetsAt);
+      const underOne = tr('panel.time.underOneMin');
+      for (const ticket of renderedTickets) {
+        for (const gauge of ticket.gauges) {
+          const resetMs = Date.parse(gauge.resetsAt);
           const left = Number.isFinite(resetMs) ? resetMs - now : NaN;
-          if (tile.status === 'rate-limited') {
-            tile.resetText.textContent = Number.isFinite(left) && left > 0
-              ? `已达上限 · ${duration(left)} 后重置`
-              : '已达上限';
+          if (gauge.status === 'rate-limited') {
+            gauge.resetText.textContent = Number.isFinite(left) && left > 0
+              ? tr('panel.time.rateLimitedReset', { dur: formatDuration(left, underOne) })
+              : tr('panel.time.rateLimited');
           } else if (!Number.isFinite(left) || left <= 0) {
-            tile.resetText.textContent = '即将重置';
+            gauge.resetText.textContent = tr('panel.time.resettingSoon');
           } else {
-            tile.resetText.textContent = `${duration(left)} 后重置`;
+            gauge.resetText.textContent = tr('panel.time.resetsIn', { dur: formatDuration(left, underOne) });
           }
           if (Number.isFinite(resetMs)) {
-            tile.foot.title = `预计重置时间：${new Date(resetMs).toLocaleString()}`;
+            gauge.foot.title = tr('panel.time.resetTooltip', { time: new Date(resetMs).toLocaleString() });
           }
         }
       }
     }
 
-    function buildCard(source: SourceSnapshot): CardRefs {
-      const card = ui.h('div', 'ocq-card');
-      const cardHead = ui.h('div', 'ocq-card-head');
+    function buildGauge(window: Window, resetsAt: string, status: 'ok' | 'rate-limited'): GaugeRefs {
+      const el = ui.h('div', 'un-ocq-gauge');
 
-      const ident = ui.h('div', 'ocq-card-ident');
-      const identRow = ui.h('div', 'ocq-card-title-row');
-      const icoWrap = ui.h('span', 'ocq-key-ico');
-      icoWrap.append(keyIcon());
-      const cardTitle = ui.h('span', 'ocq-card-title', source.name);
-      cardTitle.title = source.name;
-      const keyHint = ui.h('span', 'ocq-key-hint', source.keyHint ?? '');
-      keyHint.hidden = !source.keyHint;
-      identRow.append(icoWrap, cardTitle, keyHint);
-      ident.append(identRow);
+      const head = ui.h('div', 'un-ocq-gauge-head');
+      const horizonPill = ui.h('span', 'un-ocq-pill', tr(`panel.window.${window}`));
+      horizonPill.dataset.tone = WINDOW_TONE[window];
+      const alertTag = ui.h('span', 'un-ocq-gauge-alert');
+      alertTag.hidden = true;
+      head.append(horizonPill, alertTag);
 
+      const dial = ui.h('div', 'un-ocq-dial');
+      const dialSvg = svgEl(doc, 'svg', {
+        class: 'un-ocq-dial-svg',
+        viewBox: `0 0 ${DIAL_W} ${DIAL_H}`,
+        role: 'img',
+      });
+      const arcTrack = svgEl(doc, 'path', { d: DIAL_ARC_PATH, class: 'un-ocq-arc-track' });
+      const arcFill = svgEl(doc, 'path', {
+        d: DIAL_ARC_PATH,
+        class: 'un-ocq-arc-fill',
+        'stroke-dasharray': DIAL_ARC_LEN.toFixed(2),
+        'stroke-dashoffset': DIAL_ARC_LEN.toFixed(2),
+      });
+      const arcMark = svgEl(doc, 'line', { x1: 0, y1: 0, x2: 0, y2: 0, class: 'un-ocq-arc-mark' });
+      const arcMarkTitle = svgEl(doc, 'title');
+      arcMark.append(arcMarkTitle);
+      dialSvg.append(arcTrack, arcFill, arcMark);
+
+      const center = ui.h('div', 'un-ocq-dial-center');
+      const val = ui.h('div', 'un-ocq-dial-val');
+      const valNum = ui.h('span', '', '0');
+      const valUnit = ui.h('span', 'un-ocq-dial-unit', '%');
+      val.append(valNum, valUnit);
+      const sub = ui.h('span', 'un-ocq-dial-sub');
+      center.append(val, sub);
+      dial.append(dialSvg, center);
+
+      const foot = ui.h('div', 'un-ocq-gauge-foot');
+      const resetText = ui.h('span');
+      foot.append(svgIcon(doc, 'clock-countdown', 13), resetText);
+
+      el.append(head, dial, foot);
+      return {
+        window,
+        el,
+        horizonPill,
+        alertTag,
+        dialSvg,
+        arcFill,
+        arcMark,
+        arcMarkTitle,
+        valNum,
+        sub,
+        foot,
+        resetText,
+        resetsAt,
+        status,
+      };
+    }
+
+    function buildTicket(source: SourceSnapshot, index: number): TicketRefs {
+      const ticket = ui.h('article', 'un-ocq-ticket');
+      const head = ui.h('header', 'un-ocq-ticket-head');
+
+      const ident = ui.h('div', 'un-ocq-ident');
+      const emblem = ui.h('span', 'un-ocq-emblem');
+      emblem.dataset.tone = KEY_TONES[index % KEY_TONES.length]!;
+      emblem.append(svgIcon(doc, 'key', 14));
+
+      const nameEl = ui.h('span', 'un-ocq-name', source.name);
+      nameEl.title = source.name;
+      ident.append(emblem, nameEl);
+
+      if (source.keyHint) {
+        ident.append(ui.h('span', 'un-ocq-mask', source.keyHint));
+      }
       if (source.labels.length > 1) {
-        const provRow = ui.h('div', 'ocq-providers');
-        provRow.append(ui.h('span', 'ocq-providers-label', '共用此 Key'));
-        for (const lbl of source.labels) {
-          provRow.append(ui.h('span', 'ocq-provider-tag', lbl));
+        const aliases = ui.h('span', 'un-ocq-aliases');
+        aliases.append(ui.h('span', 'un-ocq-alias-lbl', tr('panel.card.sharedKey')));
+        for (const lbl of source.labels.slice(1)) {
+          aliases.append(ui.h('span', 'un-ocq-alias-tag', lbl));
         }
-        ident.append(provRow);
+        ident.append(aliases);
       }
 
-      const meta = ui.h('div', 'ocq-card-meta');
-      const statusPill = ui.h('span', 'ocq-status');
-      const statusDot = ui.h('span', 'ocq-status-dot');
+      const meta = ui.h('div', 'un-ocq-ticket-meta');
+      const statusPill = ui.h('span', 'un-ocq-state-pill');
       const statusText = ui.h('span');
-      statusPill.append(statusDot, statusText);
-      const timeEl = ui.h('span', 'ocq-card-time');
+      statusPill.append(ui.h('span', 'un-ocq-state-dot'), statusText);
+      const timeEl = ui.h('span', 'un-ocq-clock');
       meta.append(statusPill, timeEl);
 
-      cardHead.append(ident, meta);
-      card.append(cardHead);
+      head.append(ident, meta);
+      ticket.append(head);
 
       let staleBanner: HTMLDivElement | null = null;
       let staleText: HTMLSpanElement | null = null;
-      let errorText: HTMLSpanElement | null = null;
-      let trend: TrendChartView | null = null;
-      const tiles: TileRefs[] = [];
+      let errorTextEl: HTMLSpanElement | null = null;
+      let trend: LedgerTrendView | null = null;
+      const gauges: GaugeRefs[] = [];
 
       if (source.windows) {
-        staleBanner = ui.h('div', 'ocq-stale-banner');
+        staleBanner = ui.h('div', 'un-ocq-stale');
         staleText = ui.h('span');
-        staleBanner.append(alertIcon(), staleText);
+        staleBanner.append(svgIcon(doc, 'warning-circle', 15), staleText);
         staleBanner.hidden = !source.error;
-        card.append(staleBanner);
+        ticket.append(staleBanner);
 
-        const grid = ui.h('div', 'ocq-windows');
+        ticket.append(ui.h('hr', 'un-ocq-perforation'));
+        const strip = ui.h('div', 'un-ocq-gauges');
         for (const window of WINDOWS) {
-          const tileEl = ui.h('div', 'ocq-win');
-
-          const top = ui.h('div', 'ocq-win-top');
-          const nameWrap = ui.h('span', 'ocq-win-name');
-          nameWrap.append(ui.h('span', 'ocq-dot'), ui.h('span', '', windowLabel(window)));
-          const badge = ui.h('span', 'ocq-win-badge');
-          top.append(nameWrap, badge);
-
-          const metric = ui.h('div', 'ocq-win-metric');
-          const val = ui.h('div', 'ocq-win-val');
-          const valNum = ui.h('span', '', '0');
-          const valUnit = ui.h('span', 'ocq-win-unit', '%');
-          val.append(valNum, valUnit);
-          const sub = ui.h('span', 'ocq-win-sub');
-          metric.append(val, sub);
-
-          const track = ui.h('div', 'ocq-bar-track');
-          track.setAttribute('role', 'progressbar');
-          track.setAttribute('aria-valuemin', '0');
-          track.setAttribute('aria-valuemax', '100');
-          const clip = ui.h('div', 'ocq-bar-clip');
-          const fill = ui.h('div', 'ocq-bar-fill');
-          clip.append(fill);
-          const mark = ui.h('div', 'ocq-bar-mark');
-          track.append(clip, mark);
-
-          const foot = ui.h('div', 'ocq-win-foot');
-          const resetText = ui.h('span');
-          foot.append(clockIcon(), resetText);
-
-          tileEl.append(top, metric, track, foot);
-          grid.append(tileEl);
-
-          tiles.push({
-            window,
-            el: tileEl,
-            badge,
-            valNum,
-            sub,
-            track,
-            fill,
-            mark,
-            foot,
-            resetText,
-            resetsAt: source.windows[window].resetsAt,
-            status: source.windows[window].status,
-          });
+          const g = buildGauge(window, source.windows[window].resetsAt, source.windows[window].status);
+          gauges.push(g);
+          strip.append(g.el);
         }
-        card.append(grid);
+        ticket.append(strip);
 
-        trend = new TrendChartView(ui.h.bind(ui), ctx.signal);
-        card.append(trend.el);
+        const trendPerf = ui.h('hr', 'un-ocq-perforation');
+        trend = new LedgerTrendView(doc, ui.h.bind(ui), ctx.signal, tr, zh);
+        trendPerf.hidden = !source.monthly;
+        ticket.append(trendPerf, trend.el);
       } else if (source.error) {
-        const errBox = ui.h('div', 'ocq-error-box');
-        errorText = ui.h('span', '', `无法读取额度：${source.error}`);
-        errBox.append(alertIcon(), errorText);
-        card.append(errBox);
+        ticket.append(ui.h('hr', 'un-ocq-perforation'));
+        const errBody = ui.h('div', 'un-ocq-error-body');
+        errorTextEl = ui.h('span', '', tr('panel.card.readFailed', { err: source.error }));
+        errBody.append(svgIcon(doc, 'warning-circle', 16), errorTextEl);
+        ticket.append(errBody);
       } else {
-        card.append(ui.h('div', 'ocq-waiting', '正在等待首次额度数据…'));
+        ticket.append(ui.h('hr', 'un-ocq-perforation'));
+        ticket.append(ui.h('div', 'un-ocq-waiting', tr('panel.card.waiting')));
       }
 
-      return { el: card, statusPill, statusText, timeEl, staleBanner, staleText, errorText, tiles, trend };
+      return { el: ticket, statusPill, statusText, timeEl, staleBanner, staleText, errorText: errorTextEl, gauges, trend };
     }
 
-    function updateCard(refs: CardRefs, source: SourceSnapshot, alertAt: number, cardIndex: number): void {
-      const remainingAlert = clampPercent(100 - alertAt);
+    function updateTicket(refs: TicketRefs, source: SourceSnapshot, alertAt: number, cardIndex: number): void {
+      const remAlert = clampPercent(100 - alertAt);
       if (source.readAt) {
         refs.timeEl.textContent = new Date(source.readAt).toLocaleTimeString();
         refs.timeEl.hidden = false;
@@ -1490,97 +1611,115 @@ export const quotaPanel = {
       if (source.windows) {
         if (refs.staleBanner && refs.staleText) {
           refs.staleBanner.hidden = !source.error;
-          refs.staleText.textContent = source.error ? `最近一次刷新失败，当前显示缓存数据：${source.error}` : '';
+          refs.staleText.textContent = source.error ? tr('panel.card.staleBanner', { err: source.error }) : '';
         }
 
+        const showRemaining = displayMode === 'remaining';
         const severities: Severity[] = [];
-        for (const tile of refs.tiles) {
-          const state = source.windows[tile.window];
+        for (const gauge of refs.gauges) {
+          const state = source.windows[gauge.window];
           const used = clampPercent(state.percent);
           const left = clampPercent(100 - used);
           const sev = severityOf(used, alertAt, state.status);
           severities.push(sev);
 
-          tile.resetsAt = state.resetsAt;
-          tile.status = state.status;
-          tile.el.className = `ocq-win is-${sev}`;
+          gauge.resetsAt = state.resetsAt;
+          gauge.status = state.status;
+          gauge.el.className = `un-ocq-gauge is-${sev}`;
 
-          const showRemaining = displayMode === 'remaining';
           const primary = showRemaining ? left : used;
-          tile.valNum.textContent = formatPercent(primary);
-          tile.sub.textContent = showRemaining
-            ? `已用 ${formatPercent(used)}%`
-            : `剩余 ${formatPercent(left)}%`;
+          gauge.valNum.textContent = formatPercent(primary);
+          gauge.sub.textContent = showRemaining
+            ? tr('panel.gauge.subUsed', { pct: formatPercent(used) })
+            : tr('panel.gauge.subRemaining', { pct: formatPercent(left) });
 
-          tile.badge.textContent = sev === 'limit'
-            ? '已达上限'
-            : sev === 'warn'
-              ? '告警'
-              : showRemaining
-                ? '剩余'
-                : '已用';
+          if (sev === 'limit') {
+            gauge.alertTag.textContent = tr('panel.gauge.badgeLimit');
+            gauge.alertTag.hidden = false;
+          } else if (sev === 'warn') {
+            gauge.alertTag.textContent = tr('panel.gauge.badgeWarn');
+            gauge.alertTag.hidden = false;
+          } else {
+            gauge.alertTag.hidden = true;
+          }
 
-          tile.fill.style.width = `${primary}%`;
-          tile.fill.classList.toggle('has-value', primary > 0);
-          tile.track.setAttribute('aria-valuenow', formatPercent(primary));
-          tile.track.setAttribute(
+          const offset = DIAL_ARC_LEN * (1 - primary / 100);
+          gauge.arcFill.setAttribute('stroke-dashoffset', offset.toFixed(2));
+          gauge.arcFill.style.opacity = primary > 0 ? '1' : '0';
+
+          const markPct = showRemaining ? remAlert : clampPercent(alertAt);
+          const markDeg = DIAL_START_DEG + (markPct / 100) * DIAL_SWEEP_DEG;
+          const [mx1, my1] = polarPoint(DIAL_CX, DIAL_CY, DIAL_R - 6.5, markDeg);
+          const [mx2, my2] = polarPoint(DIAL_CX, DIAL_CY, DIAL_R + 6.5, markDeg);
+          gauge.arcMark.setAttribute('x1', mx1.toFixed(2));
+          gauge.arcMark.setAttribute('y1', my1.toFixed(2));
+          gauge.arcMark.setAttribute('x2', mx2.toFixed(2));
+          gauge.arcMark.setAttribute('y2', my2.toFixed(2));
+          gauge.arcMarkTitle.textContent = tr('panel.gauge.alertMark', { alertAt, remAlert });
+
+          gauge.dialSvg.setAttribute(
             'aria-label',
-            `${windowLabel(tile.window)} ${showRemaining ? `剩余 ${formatPercent(left)}%` : `已用 ${formatPercent(used)}%`}`,
+            tr('panel.gauge.aria', {
+              window: tr(`panel.window.${gauge.window}`),
+              metric: showRemaining ? tr('panel.mode.remaining') : tr('panel.mode.used'),
+              pct: formatPercent(primary),
+            }),
           );
-
-          const markPos = showRemaining ? remainingAlert : clampPercent(alertAt);
-          tile.mark.style.left = `${markPos}%`;
-          tile.mark.title = `告警线：已用 ${alertAt}%（剩余 ${remainingAlert}%）`;
         }
 
+        const trendPerf = refs.trend?.el.previousElementSibling;
+        if (trendPerf instanceof HTMLElement) trendPerf.hidden = !source.monthly;
         refs.trend?.update(source.monthly, displayMode, cardIndex);
         cardStatus = source.error ? 'error' : worstSeverity(severities);
       } else if (source.error) {
         cardStatus = 'error';
-        if (refs.errorText) refs.errorText.textContent = `无法读取额度：${source.error}`;
+        if (refs.errorText) refs.errorText.textContent = tr('panel.card.readFailed', { err: source.error });
       }
 
-      refs.el.className = `ocq-card is-${cardStatus}`;
-      refs.statusPill.className = `ocq-status is-${cardStatus}`;
-      refs.statusText.textContent = source.windows && source.error ? '缓存 · 刷新失败' : statusLabel(cardStatus);
+      refs.el.className = `un-ocq-ticket is-${cardStatus}`;
+      refs.statusPill.className = `un-ocq-state-pill is-${cardStatus}`;
+      refs.statusText.textContent = source.windows && source.error
+        ? tr('panel.status.cachedFailed')
+        : tr(`panel.status.${cardStatus}`);
     }
 
-    function paintHeaderBadge(snap: QuotaSnapshot): void {
-      const keyCount = snap.sources.length;
-      const slotCount = snap.managedKeys.length;
-      if (keyCount > 1 && slotCount > keyCount) {
-        headBadge.textContent = `${slotCount} 个条目 → ${keyCount} 把独立 Key`;
-        headBadge.hidden = false;
-      } else if (keyCount > 1) {
-        headBadge.textContent = `共 ${keyCount} 把独立 Key`;
-        headBadge.hidden = false;
-      } else if (keyCount === 1 && slotCount > 1) {
-        headBadge.textContent = `${slotCount} 个条目共用 1 把 Key`;
-        headBadge.hidden = false;
+    function paintHeaderPill(snap: QuotaSnapshot): void {
+      const keys = snap.sources.length;
+      const slots = snap.managedKeys.length;
+      if (keys > 1 && slots > keys) {
+        headPill.textContent = tr('panel.headBadge.dedup', { slots, keys });
+        headPill.hidden = false;
+      } else if (keys > 1) {
+        headPill.textContent = tr('panel.headBadge.keys', { keys });
+        headPill.hidden = false;
+      } else if (keys === 1 && slots > 1) {
+        headPill.textContent = tr('panel.headBadge.sharedSingle', { slots });
+        headPill.hidden = false;
       } else {
-        headBadge.textContent = '';
-        headBadge.hidden = true;
+        headPill.hidden = true;
       }
     }
 
     function paintFooter(snap: QuotaSnapshot): void {
-      footer.replaceChildren();
+      footBar.replaceChildren();
       const latest = snap.sources
         .map((source) => source.readAt)
         .filter((value): value is string => Boolean(value))
         .sort()
         .at(-1);
 
-      const remainingAlert = clampPercent(100 - snap.alertAt);
+      const rem = clampPercent(100 - snap.alertAt);
       const items = [
-        latest ? `最近查询 ${new Date(latest).toLocaleTimeString()}` : '尚未读到额度数据',
-        `每 ${snap.pollMinutes} 分钟自动读取`,
-        `本地历史保留 ${snap.retainDays ?? 35} 天`,
-        displayMode === 'remaining' ? `告警线：剩余 ≤ ${remainingAlert}%` : `告警线：已用 ≥ ${snap.alertAt}%`,
+        latest ? tr('panel.footer.lastRead', { time: new Date(latest).toLocaleTimeString() }) : tr('panel.footer.noData'),
+        tr('panel.footer.pollEvery', { min: snap.pollMinutes }),
+        tr('panel.footer.retainDays', { days: snap.retainDays ?? 35 }),
+        displayMode === 'remaining'
+          ? tr('panel.footer.alertRemaining', { rem })
+          : tr('panel.footer.alertUsed', { alertAt: snap.alertAt }),
       ];
       items.forEach((item, index) => {
-        if (index > 0) footer.append(ui.h('span', 'ocq-foot-dot'));
-        footer.append(ui.h('span', 'ocq-foot-item', item));
+        if (index > 0) footBar.append(ui.h('span', 'un-ocq-foot-sep', '·'));
+        footBar.append(ui.h('span', '', item));
       });
     }
 
@@ -1588,48 +1727,57 @@ export const quotaPanel = {
       const emptySig = snap.gateway ? '__empty_nokey__' : '__empty_nogw__';
       if (renderedSig === emptySig) return;
       renderedSig = emptySig;
-      renderedCards = [];
-      cardsBox.replaceChildren();
-      const empty = ui.h('div', 'ocq-empty');
-      const ico = ui.h('div', 'ocq-empty-ico');
-      ico.append(keyIcon());
+      renderedTickets = [];
+      ticketsBox.replaceChildren();
+
+      const empty = ui.h('section', 'un-ocq-empty');
+      const head = ui.h('div', 'un-ocq-empty-head');
+      const ico = ui.h('div', 'un-ocq-empty-ico');
+      const textWrap = ui.h('div');
+
       if (!snap.gateway) {
-        empty.append(
-          ico,
-          ui.h('div', 'ocq-empty-title', '网关地址无效'),
-          ui.h('div', 'ocq-empty-desc', '请在「配置」页签检查 OpenCode 网关地址（默认 https://opencode.ai/inference）。'),
+        ico.append(svgIcon(doc, 'warning-circle', 18));
+        textWrap.append(
+          ui.h('h4', 'un-ocq-empty-title', tr('panel.empty.invalidGatewayTitle')),
+          ui.h('p', 'un-ocq-empty-desc', tr('panel.empty.invalidGatewayDesc')),
         );
+        head.append(ico, textWrap);
+        empty.append(head);
       } else {
-        empty.append(
-          ico,
-          ui.h('div', 'ocq-empty-title', '还没有监控中的 OpenCode Go Key'),
-          ui.h('div', 'ocq-empty-desc', '在上方密钥管理区粘贴 OpenCode Go API Key 即可开始监控（也可在本部署 .env 中直接配置 OPENCODE_QUOTA_API_KEY）。'),
+        ico.append(svgIcon(doc, 'key', 18));
+        textWrap.append(
+          ui.h('h4', 'un-ocq-empty-title', tr('panel.empty.noKeysTitle')),
+          ui.h('p', 'un-ocq-empty-desc', tr('panel.empty.noKeysDesc')),
         );
+        head.append(ico, textWrap);
+        empty.append(head, buildAddForm(false));
       }
-      cardsBox.append(empty);
+
+      ticketsBox.append(empty);
     }
 
     function paintAll(): void {
       if (!snapshot) return;
-      syncKeysVisibility();
+      syncTrayVisibility();
       paintKeyList(snapshot.managedKeys);
-      paintHeaderBadge(snapshot);
+      paintHeaderPill(snapshot);
+
       const { sources, alertAt } = snapshot;
       if (!sources.length) {
         paintEmpty(snapshot);
-        footer.replaceChildren();
+        footBar.replaceChildren();
         return;
       }
 
       const sig = structureSignature(sources);
       if (sig !== renderedSig) {
         renderedSig = sig;
-        renderedCards = sources.map((source) => buildCard(source));
-        cardsBox.replaceChildren(...renderedCards.map((refs) => refs.el));
+        renderedTickets = sources.map((source, index) => buildTicket(source, index));
+        ticketsBox.replaceChildren(...renderedTickets.map((refs) => refs.el));
       }
 
       for (let i = 0; i < sources.length; i += 1) {
-        updateCard(renderedCards[i]!, sources[i]!, alertAt, i);
+        updateTicket(renderedTickets[i]!, sources[i]!, alertAt, i);
       }
       paintCountdowns();
       paintFooter(snapshot);
@@ -1660,14 +1808,13 @@ export const quotaPanel = {
     }
 
     async function load(method: 'state' | 'read'): Promise<void> {
-      if (busy) return;
-      busy = true;
+      const seq = ++loadSeq;
       const epochAtStart = modeEpoch;
-      if (method === 'read') setLoading(true);
+      if (method === 'read') setRefreshLoading(true);
       message.classList.remove('bad');
       try {
         const nextSnap = await ctx.invoke<QuotaSnapshot>(method);
-        if (ctx.signal.aborted) return;
+        if (ctx.signal.aborted || seq !== loadSeq) return;
         if (epochAtStart === modeEpoch && (nextSnap.displayMode === 'used' || nextSnap.displayMode === 'remaining')) {
           displayMode = nextSnap.displayMode;
           ctx.memo.set('displayMode', displayMode);
@@ -1677,12 +1824,11 @@ export const quotaPanel = {
         message.textContent = '';
         if (method === 'read') void ctx.refresh();
       } catch (error) {
-        if (ctx.signal.aborted) return;
+        if (ctx.signal.aborted || seq !== loadSeq) return;
         message.textContent = errorText(error);
         message.classList.add('bad');
       } finally {
-        busy = false;
-        if (!ctx.signal.aborted && method === 'read') setLoading(false);
+        if (!ctx.signal.aborted && method === 'read') setRefreshLoading(false);
       }
     }
 

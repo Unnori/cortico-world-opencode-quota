@@ -2,75 +2,78 @@
   "tools": [
     {
       "name": "ocq_read",
-      "description": "查 OpenCode 订阅额度：返回 5小时/周/月已用与剩余比例及重置倒计时。",
+      "description": "查当前 5h/周/月 OpenCode 额度与重置倒计时，只读。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "endpoint": {
             "type": "string",
-            "description": "来源名，留空查全部。"
+            "description": "来源名，省略查全部"
           }
         }
       },
       "tags": [
-        "read"
+        "read",
+        "snapshot"
       ],
       "summary": {
-        "zh": "查询 OpenCode 订阅额度（5小时/周/月的已用与剩余比例及重置倒计时）。",
-        "en": "Reads OpenCode subscription usage and remaining percentages with reset countdowns."
+        "zh": "只读查询当前 5 小时 / 每周 / 每月 OpenCode 订阅额度与重置倒计时。",
+        "en": "Reads live 5-hour, weekly, and monthly OpenCode subscription allowances and reset countdowns."
       }
     },
     {
       "name": "ocq_history",
-      "description": "查本地记录的近期额度峰值、最新已用/剩余值与月度日均消耗。",
+      "description": "查本地额度峰值与月度日均消耗，只读。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "endpoint": {
             "type": "string",
-            "description": "来源名，留空查全部。"
+            "description": "来源名，省略查全部"
           },
           "days": {
             "type": "integer",
             "minimum": 1,
             "maximum": 365,
-            "description": "回看天数，默认按配置的本地保留天数。"
+            "description": "回看天数，默认按配置"
           }
         }
       },
       "tags": [
-        "read"
+        "read",
+        "snapshot"
       ],
       "summary": {
-        "zh": "查询本地记录的近期额度峰值、最新值与月度日均消耗。",
-        "en": "Reads locally recorded quota peaks, latest values, and monthly burn pace."
+        "zh": "只读查询本地记录的近期额度峰值、最新读数与月度日均消耗。",
+        "en": "Reads locally recorded quota peaks, latest readings, and monthly daily burn pace."
       }
     }
   ],
   "events": [
     {
-      "type": "opencode-quota.threshold",
+      "type": "opencode_quota.threshold",
       "trigger": "piggyback",
       "description": {
-        "zh": "某个额度窗口刚越过配置的告警线（默认 piggyback 静默搭便车，可在配置中切换投递规则）。",
-        "en": "An allowance window crossed the alert threshold (defaults to piggyback; configurable)."
+        "zh": "某个额度窗口刚越过配置的告警线（默认 piggyback 静默搭车，可在配置中修改投递规则）。",
+        "en": "An allowance window crossed the configured alert threshold (defaults to piggyback; configurable)."
       }
     },
     {
-      "type": "opencode-quota.reset",
+      "type": "opencode_quota.reset",
       "trigger": "piggyback",
       "description": {
-        "zh": "某个额度窗口已重置刷新（默认 piggyback 静默搭便车，可在配置中切换投递规则）。",
+        "zh": "某个额度窗口已重置刷新（默认 piggyback 静默搭车，可在配置中修改投递规则）。",
         "en": "An allowance window reset after a usage drop (defaults to piggyback; configurable)."
       }
     },
     {
-      "type": "opencode-quota.unavailable",
+      "type": "opencode_quota.unavailable",
+      "trigger": "piggyback",
       "description": {
-        "zh": "某个来源的额度读取失败（仅入库不唤醒 bot，同一来源只记录一次）。",
-        "en": "A source could not be read (archived only without waking the bot; recorded once per outage)."
+        "zh": "某个来源的额度读取失败（仅归档不唤醒 Bot，同一故障仅记录一次）。",
+        "en": "A source could not be read (archive-only without waking the bot; recorded once per outage)."
       }
     }
   ],
@@ -79,7 +82,7 @@
       "key": "worlds.opencode-quota.envPrompt",
       "title": "OpenCode 额度 · 环境提示词",
       "role": "envPrompt",
-      "content": "监控中的 OpenCode 额度来源：{{opencode-quota.endpoints}}。\n用户问额度、余量或重置时间时调 ocq_read；问趋势调 ocq_history（均只读，不耗额度）。\n平时勿主动报额度，仅收到告警或重置事件时简短转告。\n"
+      "content": "【OpenCode 额度】来源：{{opencode-quota.endpoints | 未配置}}。\n只读诊断，不耗额度；未查询不编造，告警与重置事件不要求主动回复。\n"
     }
   ]
 }

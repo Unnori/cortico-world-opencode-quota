@@ -1,6 +1,10 @@
 node_modules/
+scratch/
 *.log
 *.tgz
+*.bak
+.env
+data/
 
-# dist/ is committed on purpose: the panel bundle & stylesheet are loaded from the installed package
-# without a build step, so a clone must contain dist/webui.js and dist/webui.css.
+# dist/ is committed on purpose: the content-hashed WebUI bundle & stylesheet
+# are loaded directly from the installed package without a runtime build step.

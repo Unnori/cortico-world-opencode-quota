@@ -1,17 +1,17 @@
 /**
- * OpenCode 额度 World:定时读取 OpenCode Go 订阅额度,按独立 API Key 去重合并,
- * 在面板展示实时进度与月度趋势预测,并将越线与重置事件按配置的低打扰规则(默认 piggyback)交给 bot。
+ * OpenCode 额度 World：定时读取 OpenCode Go 订阅额度，按独立 API Key 去重合并，
+ * 在面板展示实时弧形仪表与月度趋势预测，并将越线与重置事件按配置的低打扰规则（默认 piggyback）交给 Bot。
  *
- * - 密钥完全由本 World 经框架 `ctx.storeSecret()` 写入本部署 `.env`、经 `ctx.secret()` 读取,
- *   不扫描其他供应商目录,不在 `config.json` 中存放明文密钥。
- * - 支持在面板内管理多把 API Key(新增 / 更换 / 改名 / 移除),也兼容直接在本部署 `.env`
- *   设置 `OPENCODE_QUOTA_API_KEY`;内容相同的多条密钥自动合并为单次请求与单张面板。
- * - 越线/重置判断使用内存基线,本地历史服务 `ocq_history` 与面板月度曲线预测。
+ * - 密钥完全由本 World 经框架 `ctx.storeSecret()` 写入本部署 `.env`、经 `ctx.secret()` 读取，
+ *   不扫描其他供应商目录，不在 `config.json` 中存放明文密钥。
+ * - 支持在面板内管理多把 API Key（新增 / 更换 / 改名 / 移除），也兼容直接在本部署 `.env`
+ *   设置 `OPENCODE_QUOTA_API_KEY`；内容相同的多条密钥自动合并为单次请求与单张票据卡。
+ * - 越线/重置判断使用内存基线，本地历史服务 `ocq_history` 与面板月度曲线预测。
  */
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ToolDef, TriggerMode, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
+import type { ToolCallContext, ToolDef, ToolOutcome, TriggerMode, World, WorldHost, WorldWebUiDecl } from 'cortico/core/types.ts';
 import { nowIso } from 'cortico/core/util.ts';
 import type { Language } from 'cortico/core/language.ts';
 import type { DeepPartial } from 'cortico/world.ts';
@@ -32,6 +32,7 @@ import {
   type OpenCodeQuotaConfigSection,
   type Window,
 } from './config.ts';
+import { buildQuotaEvent, OPENCODE_QUOTA_EVENTS, type OpenCodeQuotaEventKey } from './events.ts';
 import {
   gatewayRoot,
   maskKeyHint,
@@ -40,15 +41,23 @@ import {
   type WindowState,
 } from './gateway.ts';
 import { History, type SourceQuery } from './history.ts';
+import { createOpenCodeQuotaI18n, localizedWindowLabel, type OpenCodeQuotaI18n } from './strings.ts';
+import { OPENCODE_QUOTA_TOOL_DECLS, openCodeQuotaToolDecls } from './tools.ts';
 import { QUOTA_PANEL, type ManagedKeyInfo, type QuotaSnapshot, type SourceSnapshot } from './webui/protocol.ts';
 
+export { OPENCODE_QUOTA_TOOL_DECLS, openCodeQuotaToolDecls };
+
 const HISTORY_FILE = 'opencode-quota-history.jsonl';
-/** 用量掉这么多才算窗口重置,避免把抖动当重置。 */
+/** 用量掉这么多才算窗口重置，避免把抖动当重置。 */
 const RESET_DROP = 5;
 /** 同一来源、同一窗口、同一类事件的最小间隔。 */
 const EVENT_COOLDOWN_MS = 30 * 60_000;
 
 function windowLabel(window: Window): string {
+  return window === 'rolling' ? '5h' : window === 'weekly' ? '周' : '月';
+}
+
+function windowEventLabel(window: Window): string {
   return window === 'rolling' ? '5小时' : window === 'weekly' ? '每周' : '每月';
 }
 
@@ -56,52 +65,19 @@ function remainingPercent(usedPercent: number): number {
   return Math.max(0, Math.min(100, Math.round((100 - usedPercent) * 10) / 10));
 }
 
-/** 全部工具的声明(极简纯中文);`describe` 与 `tools()` 共用同一份声明。 */
-export function openCodeQuotaToolDecls(): ReadonlyArray<Omit<ToolDef, 'handler'>> {
-  return [
-    {
-      name: 'ocq_read',
-      description: '查 OpenCode 订阅额度：返回 5小时/周/月已用与剩余比例及重置倒计时。',
-      tags: ['read'],
-      parameters: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          endpoint: { type: 'string', description: '来源名，留空查全部。' },
-        },
-      },
-    },
-    {
-      name: 'ocq_history',
-      description: '查本地记录的近期额度峰值、最新已用/剩余值与月度日均消耗。',
-      tags: ['read'],
-      parameters: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          endpoint: { type: 'string', description: '来源名，留空查全部。' },
-          days: { type: 'integer', minimum: 1, maximum: MAX_RETAIN_DAYS, description: '回看天数，默认按配置的本地保留天数。' },
-        },
-      },
-    },
-  ];
-}
-
-export const OPENCODE_QUOTA_TOOL_DECLS = openCodeQuotaToolDecls();
-
 export interface OpenCodeQuotaOptions {
   cfg: OpenCodeQuotaConfigSection;
   timezone: string;
   dataDir: string;
-  /** 经框架读取本部署 `.env` 或进程环境中的密钥;空串表示未配置。 */
+  /** 经框架读取本部署 `.env` 或进程环境中的密钥；空串表示未配置。 */
   secret(name: string): string;
-  /** 经框架写入本部署 `.env`(仅本人可读)并同步进程环境。 */
+  /** 经框架写入本部署 `.env`（仅本人可读）并同步进程环境。 */
   storeSecret(name: string, value: string): void;
-  /** 经框架将非敏感配置(如密钥槽位名与变量名列表)持久化到 `worlds.opencode-quota`。 */
+  /** 经框架将非敏感配置（如密钥槽位名与变量名列表）持久化到 `worlds.opencode-quota`。 */
   persist(patch: DeepPartial<OpenCodeQuotaConfigSection>): void;
 }
 
-/** 百分比 → 四态灯:绿充足、黄用了大半、红过告警线、灰已用完。 */
+/** 百分比 → 四态灯：绿充足、黄用了大半、红过告警线、灰已用完。 */
 function lampState(percent: number, alertAt: number, status?: 'ok' | 'rate-limited'): 'online' | 'loading' | 'error' | 'offline' {
   if (percent >= 100 || status === 'rate-limited') return 'offline';
   if (percent >= alertAt) return 'error';
@@ -110,20 +86,20 @@ function lampState(percent: number, alertAt: number, status?: 'ok' | 'rate-limit
 }
 
 /**
- * 对 API Key 本身做带域隔离的单向 SHA-256 截断指纹(16 位十六进制):
- * 不可逆、绝不落盘明文,且与展示名/网关地址解耦——同一把 Key 无论改名、移除重加还是更换网关代理都指向同一条历史。
+ * 对 API Key 本身做带域隔离的单向 SHA-256 截断指纹（16 位十六进制）：
+ * 不可逆、绝不落盘明文，且与展示名/网关地址解耦——同一把 Key 无论改名、移除重加还是更换网关代理都指向同一条历史。
  */
 export function keyFingerprint(key: string): string {
   return createHash('sha256').update(`cortico-opencode-quota:key:v1\0${key.trim()}`).digest('hex').slice(0, 16);
 }
 
-/** 0.3.0 兼容指纹与运行时去重键:SHA-256(网关根 + 密钥),不在内存键或历史文件中保存明文密钥。 */
+/** 0.3.0 兼容指纹与运行时去重键：SHA-256（网关根 + 密钥），不在内存键或历史文件中保存明文密钥。 */
 function sourceId(root: string, key: string | undefined, missingTag = ''): string {
   const payload = key ? `${root}\0key:${key}` : `${root}\0missing:${missingTag}`;
   return createHash('sha256').update(payload).digest('hex').slice(0, 16);
 }
 
-/** 一把独立密钥对应的来源(内容相同的多条槽位已去重合并)。 */
+/** 一把独立密钥对应的来源（内容相同的多条槽位已去重合并）。 */
 interface Source {
   id: string;
   keyFingerprint?: string;
@@ -137,10 +113,16 @@ interface Source {
 
 type Previous = Map<string, { percent: number; resetsAt: string }>;
 
+function combineSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal | undefined {
+  if (a && b) return AbortSignal.any([a, b]);
+  return a ?? b;
+}
+
 export class OpenCodeQuotaWorld implements World {
   readonly id = 'opencode-quota';
 
   private readonly history: History;
+  private readonly i18n: OpenCodeQuotaI18n;
   private readonly previous: Previous = new Map();
   private readonly lastEventAt = new Map<string, number>();
   private readonly latest = new Map<string, Usage>();
@@ -153,75 +135,81 @@ export class OpenCodeQuotaWorld implements World {
 
   constructor(private readonly opts: OpenCodeQuotaOptions) {
     this.history = new History(join(opts.dataDir, HISTORY_FILE), () => normalizeRetainDays(this.opts.cfg.retainDays));
+    this.i18n = createOpenCodeQuotaI18n(() => join(opts.dataDir, this.id, 'locales'));
   }
 
-  /** 只提供稳定的来源列表,不往静态系统前缀里塞随分钟变化的时间戳与读数。 */
+  /** 只提供稳定的来源名列表，不注入易变时间戳与读数以保护模型 KV Cache。 */
   envPromptVars(): Record<string, string> {
     const { sources } = this.resolveSources();
     const names = sources.filter((source) => Boolean(source.key)).map((source) => source.name);
     return {
-      'opencode-quota.endpoints': names.length ? names.join('、') : '未配置（请在额度面板添加 OpenCode Go API Key）',
+      'opencode-quota.endpoints': names.length ? names.join('、') : '未配置',
     };
   }
 
   tools(): ToolDef[] {
-    const [read, history] = openCodeQuotaToolDecls();
+    const [read, history] = OPENCODE_QUOTA_TOOL_DECLS;
     return [
-      { ...read!, handler: (args) => this.readTool(args) },
+      { ...read!, handler: (args, ctx) => this.readTool(args, ctx) },
       { ...history!, handler: (args) => this.historyTool(args) },
     ];
   }
 
-  webUi(_language: Language): WorldWebUiDecl {
+  webUi(language: Language = 'zh'): WorldWebUiDecl {
+    const tr = this.i18n.resolve(language);
     return {
-      lamps: this.lamps(),
-      badges: this.badges(),
+      label: tr['world.label'],
+      lamps: this.lamps(language),
+      badges: this.badges(language),
       panels: [
         {
           id: QUOTA_PANEL,
-          title: '额度',
-          description: '安全管理本 World 专用的 OpenCode Go 密钥,并按独立 Key 展示三个窗口的已用/剩余额度、重置倒计时与月度趋势预测。',
+          title: tr['panel.title'],
+          description: tr['panel.desc'],
+          getMethods: ['state'],
         },
       ],
       invoke: async (panel, method, args) => {
-        if (panel !== QUOTA_PANEL) throw new Error(`未知面板：${panel}`);
-        if (method === 'state') return this.snapshot();
+        if (panel !== QUOTA_PANEL) throw new Error(this.i18n.t(language, 'err.unknownPanel', { panel }));
+        if (method === 'state') return this.snapshot(true, language);
         if (method === 'read') {
           await this.poll();
-          return this.snapshot();
+          return this.snapshot(true, language);
         }
         if (method === 'mode') {
           this.opts.cfg.displayMode = normalizeDisplayMode(args?.[0]);
-          return this.snapshot();
+          return this.snapshot(true, language);
         }
-        if (method === 'addKey') return this.addKey(args?.[0], args?.[1]);
-        if (method === 'updateKey') return this.updateKey(args?.[0], args?.[1], args?.[2]);
-        if (method === 'removeKey') return this.removeKey(args?.[0]);
-        throw new Error(`未知方法：${method}`);
+        if (method === 'addKey') return this.addKey(args?.[0], args?.[1], language);
+        if (method === 'updateKey') return this.updateKey(args?.[0], args?.[1], args?.[2], language);
+        if (method === 'removeKey') return this.removeKey(args?.[0], language);
+        throw new Error(this.i18n.t(language, 'err.unknownMethod', { method }));
       },
-      config: openCodeQuotaConfigGroups(),
+      config: openCodeQuotaConfigGroups(language, this.i18n),
       storage: [
         {
           key: 'opencode-quota-history',
-          label: 'OpenCode 额度历史',
+          label: tr['storage.label'],
           kind: 'disk',
           location: join(this.opts.dataDir, HISTORY_FILE),
-          stat: () => `${this.history.count()} 条记录`,
+          stat: () => this.i18n.t(language, 'storage.stat', { count: this.history.count() }),
           clear: () => {
-            this.history.clear();
-            return 'OpenCode 额度历史';
+            const count = this.history.clear();
+            return count > 0
+              ? this.i18n.t(language, 'storage.cleared', { count })
+              : tr['storage.clearedEmpty'];
           },
         },
       ],
       promptDocs: [
         {
           key: 'worlds.opencode-quota.envPrompt',
-          title: 'OpenCode 额度 · 环境提示词',
-          description: '告诉 bot 什么时候调用额度工具、平时不要主动打扰。',
+          title: tr['prompt.title'],
+          description: tr['prompt.desc'],
           path: fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url)),
           role: 'envPrompt',
           vars: [
-            { name: 'opencode-quota.endpoints', description: '当前监控的 OpenCode 来源列表。' },
+            { name: 'opencode-quota.endpoints', description: tr['prompt.var.endpoints'] },
           ],
         },
       ],
@@ -232,8 +220,13 @@ export class OpenCodeQuotaWorld implements World {
     this.host = host;
     this.stopController?.abort();
     this.stopController = new AbortController();
-    const minutes = Math.max(1, this.opts.cfg.pollMinutes);
-    this.timer = setInterval(() => void this.poll(), minutes * 60_000);
+    const rawMinutes = this.opts.cfg.pollMinutes;
+    const minutes = Number.isFinite(rawMinutes) ? Math.max(1, rawMinutes) : 1;
+    this.timer = setInterval(() => {
+      void this.poll().catch(() => {
+        // 轮询内部已捕获单源异常；外层兜底避免未捕获拒绝拖垮 Core。
+      });
+    }, minutes * 60_000);
     await this.poll();
   }
 
@@ -245,7 +238,7 @@ export class OpenCodeQuotaWorld implements World {
     this.host = null;
   }
 
-  /** 读取所有独立来源:并发调用自动复用在途任务,避免定时器与手动刷新重入发双倍请求。 */
+  /** 读取所有独立来源：并发调用自动复用在途任务，避免定时器与手动刷新重入发双倍请求。 */
   poll(): Promise<void> {
     if (this.polling) return this.polling;
     const task = this.runPoll().finally(() => {
@@ -255,7 +248,7 @@ export class OpenCodeQuotaWorld implements World {
     return task;
   }
 
-  /** 等待在途轮询结束后立即再轮询一次(供增删改密钥后立即刷新实时额度)。 */
+  /** 等待在途轮询结束后立即再轮询一次（供增删改密钥后立即刷新实时额度）。 */
   private async pollFresh(): Promise<void> {
     if (this.polling) await this.polling.catch(() => {});
     await this.poll();
@@ -270,17 +263,18 @@ export class OpenCodeQuotaWorld implements World {
       if (signal?.aborted) return;
       if (!source.key) {
         const secretName = source.secrets[0] ?? DEFAULT_SECRET_NAME;
-        this.failures.set(source.id, `未在部署 .env 中读到环境变量 ${secretName}，请在「管理密钥」中重新填写或移除`);
+        this.failures.set(source.id, `未在部署 .env 中读到环境变量 ${secretName}，请在密钥管理中重新填写或移除`);
         continue;
       }
       try {
         const usage = await readUsage({ name: source.name, root: source.root }, source.key, signal);
         if (signal?.aborted) return;
+        const ts = nowIso(this.opts.timezone);
         this.latest.set(source.id, usage);
         this.failures.delete(source.id);
-        this.readAt.set(source.id, nowIso(this.opts.timezone));
+        this.readAt.set(source.id, ts);
         this.history.append({
-          ts: new Date().toISOString(),
+          ts,
           endpoint: source.name,
           keyId: source.keyFingerprint ?? source.id,
           rolling: usage.rolling.percent,
@@ -294,13 +288,13 @@ export class OpenCodeQuotaWorld implements World {
         const reason = error instanceof Error ? error.message : String(error);
         const first = !this.failures.has(source.id);
         this.failures.set(source.id, reason);
-        // 保留最近一次有效读数(不 delete this.latest),让短暂抖动不会抹空面板与状态灯。
+        // 保留最近一次有效读数（不 delete this.latest），让短暂抖动不会抹空面板与状态灯。
         if (first) {
           await this.push(
-            'opencode-quota.unavailable',
-            `OpenCode 额度读取失败（${source.name}）：${reason}`,
+            'unavailable',
+            `[OpenCode 额度] 读取失败：来源「${source.name}」，${reason}。`,
             `${source.id}:unavailable`,
-            { trigger: 'piggyback', deliver: false },
+            { trigger: OPENCODE_QUOTA_EVENTS.unavailable.trigger, deliver: false },
           );
         }
       }
@@ -319,22 +313,23 @@ export class OpenCodeQuotaWorld implements World {
     }
   }
 
-  /** 越线与重置:只在状态变化时报一次,不重复报同一条线;投递规则按配置热读取(默认 piggyback)。 */
+  /** 越线与重置：只在状态变化时报一次，不重复报同一条线；投递规则按配置热读取（默认 piggyback）。 */
   private async report(source: Source, usage: Usage): Promise<void> {
     const threshold = this.opts.cfg.alertAt;
-    const resetTrigger = normalizeTriggerMode(this.opts.cfg.resetTrigger, 'piggyback');
-    const thresholdTrigger = normalizeTriggerMode(this.opts.cfg.thresholdTrigger, 'piggyback');
+    const resetTrigger = normalizeTriggerMode(this.opts.cfg.resetTrigger, OPENCODE_QUOTA_EVENTS.reset.trigger);
+    const thresholdTrigger = normalizeTriggerMode(this.opts.cfg.thresholdTrigger, OPENCODE_QUOTA_EVENTS.threshold.trigger);
     for (const window of WINDOWS) {
       const state = usage[window];
       const key = `${source.id}:${window}`;
       const previous = this.previous.get(key);
       this.previous.set(key, { percent: state.percent, resetsAt: state.resetsAt });
       if (!previous) continue;
-      // 窗口重置只认用量掉下来。空闲时 resetsAt 每分钟往后滑,拿它判断等于每次轮询都报一次重置。
+      // 窗口重置只认用量掉下来。空闲时 resetsAt 每分钟往后滑，拿它判断等于每次轮询都报一次重置。
       if (previous.percent - state.percent >= RESET_DROP) {
+        const left = remainingPercent(state.percent);
         await this.push(
-          'opencode-quota.reset',
-          `OpenCode 额度已重置（${source.name}）：${windowLabel(window)}窗口已刷新，当前已用 ${state.percent}%（剩 ${remainingPercent(state.percent)}%）。`,
+          'reset',
+          `[OpenCode 额度] 窗口重置：来源「${source.name}」，${windowEventLabel(window)}窗口已刷新，当前已用 ${state.percent}%（剩余 ${left}%）。`,
           `${key}:reset`,
           { trigger: resetTrigger },
         );
@@ -343,8 +338,8 @@ export class OpenCodeQuotaWorld implements World {
       if (previous.percent < threshold && state.percent >= threshold) {
         const left = remainingPercent(state.percent);
         await this.push(
-          'opencode-quota.threshold',
-          `OpenCode 额度告警（${source.name}）：${windowLabel(window)}已用 ${state.percent}%（剩 ${left}%），已超过 ${threshold}% 告警线。`,
+          'threshold',
+          `[OpenCode 额度] 越线告警：来源「${source.name}」，${windowEventLabel(window)}已用 ${state.percent}%（剩余 ${left}%），阈值 ${threshold}%。`,
           `${key}:threshold`,
           { trigger: thresholdTrigger },
         );
@@ -353,10 +348,10 @@ export class OpenCodeQuotaWorld implements World {
   }
 
   /**
-   * 落一条事件。`deliver: false` 只入库、不进 bot 上下文;越线与重置按 `notify`、冷却与配置投递规则推送。
+   * 落一条事件。`deliver: false` 只归档、不进 Bot 上下文；越线与重置按 `notify`、冷却与配置投递规则推送。
    */
   private async push(
-    type: 'opencode-quota.threshold' | 'opencode-quota.reset' | 'opencode-quota.unavailable',
+    eventKey: OpenCodeQuotaEventKey,
     body: string,
     key: string,
     opts: { trigger: TriggerMode; deliver?: boolean },
@@ -367,24 +362,21 @@ export class OpenCodeQuotaWorld implements World {
     const now = Date.now();
     if (now - (this.lastEventAt.get(key) ?? 0) < EVENT_COOLDOWN_MS) return;
     this.lastEventAt.set(key, now);
-    await this.host.pushEvent({
-      type,
-      ts: nowIso(this.opts.timezone),
-      source: this.id,
-      origin: 'internal',
-      senderKey: this.id,
-      text: body,
-    }, deliver ? { trigger: opts.trigger } : { trigger: opts.trigger, deliver: false });
+    const spec = OPENCODE_QUOTA_EVENTS[eventKey];
+    await this.host.pushEvent(
+      buildQuotaEvent(spec, this.id, this.opts.timezone, body),
+      deliver ? { trigger: opts.trigger } : { trigger: opts.trigger, deliver: false },
+    );
   }
 
   // ---------------------------------------------------------------------------
-  // 密钥管理(全部经框架 ctx.storeSecret() / ctx.secret() / ctx.persist())
+  // 密钥管理（全部经框架 ctx.storeSecret() / ctx.secret() / ctx.persist()）
   // ---------------------------------------------------------------------------
 
-  private validateKeyValue(raw: unknown): string {
+  private validateKeyValue(raw: unknown, language: Language): string {
     const value = typeof raw === 'string' ? raw.trim() : '';
     if (!value || /\s/.test(value)) {
-      throw new Error('API Key 不能为空，且不能包含空格或换行。');
+      throw new Error(this.i18n.t(language, 'err.keyEmptyOrSpace'));
     }
     return value;
   }
@@ -406,16 +398,16 @@ export class OpenCodeQuotaWorld implements World {
     return `${KEY_SECRET_PREFIX}${Date.now()}`;
   }
 
-  private async addKey(rawLabel: unknown, rawKey: unknown): Promise<QuotaSnapshot> {
-    const key = this.validateKeyValue(rawKey);
+  private async addKey(rawLabel: unknown, rawKey: unknown, language: Language): Promise<QuotaSnapshot> {
+    const key = this.validateKeyValue(rawKey, language);
     const { sources } = this.resolveSources();
     const dup = sources.find((source) => source.key === key);
     if (dup) {
-      throw new Error(`这把 API Key 已在监控列表中（与「${dup.name}」相同），无需重复添加。`);
+      throw new Error(this.i18n.t(language, 'err.keyDuplicateAdd', { name: dup.name }));
     }
 
     const nextKeys = normalizeKeySlots(this.opts.cfg.keys);
-    // 若此前仅靠部署 .env 的默认变量 OPENCODE_QUOTA_API_KEY 运行,新增第二把时顺手纳入槽位列表以免丢失
+    // 若此前仅靠部署 .env 的默认变量 OPENCODE_QUOTA_API_KEY 运行，新增第二把时顺手纳入槽位列表以免丢失
     if (nextKeys.length === 0 && this.opts.secret(DEFAULT_SECRET_NAME).trim()) {
       nextKeys.push({ label: '默认 Key', secret: DEFAULT_SECRET_NAME });
     }
@@ -427,12 +419,12 @@ export class OpenCodeQuotaWorld implements World {
     this.opts.storeSecret(secretName, key);
     this.opts.persist({ keys: [...nextKeys, { label, secret: secretName }] });
     await this.pollFresh();
-    return this.snapshot();
+    return this.snapshot(true, language);
   }
 
-  private async updateKey(rawSecret: unknown, rawLabel: unknown, rawKey?: unknown): Promise<QuotaSnapshot> {
+  private async updateKey(rawSecret: unknown, rawLabel: unknown, rawKey: unknown, language: Language): Promise<QuotaSnapshot> {
     const secretName = typeof rawSecret === 'string' ? rawSecret.trim() : '';
-    if (!ENV_NAME_RE.test(secretName)) throw new Error('无效的密钥环境变量名。');
+    if (!ENV_NAME_RE.test(secretName)) throw new Error(this.i18n.t(language, 'err.invalidEnvName'));
 
     const currentKeys = normalizeKeySlots(this.opts.cfg.keys);
     const index = currentKeys.findIndex((slot) => slot.secret === secretName);
@@ -441,17 +433,17 @@ export class OpenCodeQuotaWorld implements World {
       && secretName === DEFAULT_SECRET_NAME
       && Boolean(this.opts.secret(DEFAULT_SECRET_NAME).trim());
     if (index < 0 && !isImplicitDefault) {
-      throw new Error(`未找到密钥条目：${secretName}`);
+      throw new Error(this.i18n.t(language, 'err.keyNotFound', { secret: secretName }));
     }
 
     const trimmedNewKey = typeof rawKey === 'string' ? rawKey.trim() : '';
     let keyChanged = false;
     if (trimmedNewKey) {
-      const validated = this.validateKeyValue(trimmedNewKey);
+      const validated = this.validateKeyValue(trimmedNewKey, language);
       const { sources } = this.resolveSources();
       const dup = sources.find((source) => source.key === validated && !source.secrets.includes(secretName));
       if (dup) {
-        throw new Error(`新密钥与「${dup.name}」重复，请勿重复配置同一把 Key。`);
+        throw new Error(this.i18n.t(language, 'err.keyDuplicateUpdate', { name: dup.name }));
       }
       this.opts.storeSecret(secretName, validated);
       keyChanged = true;
@@ -472,25 +464,25 @@ export class OpenCodeQuotaWorld implements World {
     } else {
       this.pruneStale(this.resolveSources().sources);
     }
-    return this.snapshot();
+    return this.snapshot(true, language);
   }
 
-  private async removeKey(rawSecret: unknown): Promise<QuotaSnapshot> {
+  private async removeKey(rawSecret: unknown, language: Language): Promise<QuotaSnapshot> {
     const secretName = typeof rawSecret === 'string' ? rawSecret.trim() : '';
-    if (!ENV_NAME_RE.test(secretName)) throw new Error('无效的密钥环境变量名。');
+    if (!ENV_NAME_RE.test(secretName)) throw new Error(this.i18n.t(language, 'err.invalidEnvName'));
 
     const currentKeys = normalizeKeySlots(this.opts.cfg.keys);
     const remaining = currentKeys.filter((slot) => slot.secret !== secretName);
     if (remaining.length === currentKeys.length) {
       if (secretName === DEFAULT_SECRET_NAME && this.opts.secret(DEFAULT_SECRET_NAME).trim()) {
-        throw new Error(`默认变量 ${DEFAULT_SECRET_NAME} 来自本部署 .env，请直接从 .env 文件删除该行。`);
+        throw new Error(this.i18n.t(language, 'err.defaultEnvRemove', { secret: DEFAULT_SECRET_NAME }));
       }
-      throw new Error(`未找到密钥条目：${secretName}`);
+      throw new Error(this.i18n.t(language, 'err.keyNotFound', { secret: secretName }));
     }
 
     this.opts.persist({ keys: remaining });
     this.pruneStale(this.resolveSources().sources);
-    return this.snapshot();
+    return this.snapshot(true, language);
   }
 
   // ---------------------------------------------------------------------------
@@ -498,9 +490,9 @@ export class OpenCodeQuotaWorld implements World {
   // ---------------------------------------------------------------------------
 
   /**
-   * 构造某个来源的历史查询条件:
-   * - 同时匹配 0.3.1 纯 Key 指纹与 0.3.0 旧指纹(同把 Key 改名、删后重加、换网关代理都不丢数据);
-   * - 对升级前(0.1.x–0.2.x)无 keyId 的历史记录,结合月度重置锚点精准归属,避免老数据因名称变化不可见。
+   * 构造某个来源的历史查询条件：
+   * - 同时匹配 0.3.1 纯 Key 指纹与 0.3.0 旧指纹（同把 Key 改名、删后重加、换网关代理都不丢数据）；
+   * - 对升级前（0.1.x–0.2.x）无 keyId 的历史记录，结合月度重置锚点精准归属，避免老数据因名称变化不可见。
    */
   private historyQuery(source: Source, monthlyResetsAt: string | undefined, totalSources: number): SourceQuery {
     const keyIds = source.keyFingerprint ? [source.keyFingerprint, source.id] : [source.id];
@@ -513,11 +505,12 @@ export class OpenCodeQuotaWorld implements World {
     };
   }
 
-  /** 面板与徽标共用:只报已经轮询到的值与本地历史月度趋势,不联网。 */
-  snapshot(includeMonthly = true): QuotaSnapshot {
+  /** 面板与徽标共用：只报已经轮询到的值与本地历史月度趋势，不联网。 */
+  snapshot(includeMonthly = true, language?: Language): QuotaSnapshot {
     const { gateway, managedKeys, sources } = this.resolveSources();
     const nowMs = Date.now();
     const totalSources = sources.length;
+    const localeOverlay = language ? this.i18n.clientOverlay(language, 'panel.') : undefined;
     return {
       alertAt: this.opts.cfg.alertAt,
       pollMinutes: this.opts.cfg.pollMinutes,
@@ -547,10 +540,11 @@ export class OpenCodeQuotaWorld implements World {
           monthly,
         };
       }),
+      ...(localeOverlay ? { localeOverlay } : {}),
     };
   }
 
-  /** 跨多把 Key 找出每个窗口当前最紧的那条读数;单把 Key 时就是它自己。 */
+  /** 跨多把 Key 找出每个窗口当前最紧的那条读数；单把 Key 时就是它自己。 */
   private tightestByWindow(sources: readonly SourceSnapshot[]): Record<Window, { sourceName: string; state: WindowState }> | null {
     const readable = sources.filter((source): source is SourceSnapshot & { windows: Record<Window, WindowState> } => source.windows !== null);
     if (!readable.length) return null;
@@ -568,8 +562,8 @@ export class OpenCodeQuotaWorld implements World {
     return out;
   }
 
-  /** 页头三颗四态灯:绿充足、黄用了大半、红过告警线、灰已用完。 */
-  private lamps(): WorldWebUiDecl['lamps'] {
+  /** 页头三颗四态灯：绿充足、黄用了大半、红过告警线、灰已用完。 */
+  private lamps(language: Language): WorldWebUiDecl['lamps'] {
     const snapshot = this.snapshot(false);
     const tightest = this.tightestByWindow(snapshot.sources);
     if (!tightest) return [];
@@ -579,39 +573,41 @@ export class OpenCodeQuotaWorld implements World {
       const { sourceName, state } = tightest[window];
       const left = remainingPercent(state.percent);
       const baseHint = mode === 'remaining'
-        ? `剩余 ${left}% · 已用 ${state.percent}%`
-        : `已用 ${state.percent}% · 剩余 ${left}%`;
+        ? this.i18n.t(language, 'lamp.hint.remaining', { left, used: state.percent })
+        : this.i18n.t(language, 'lamp.hint.used', { used: state.percent, left });
       return {
-        label: window === 'rolling' ? '每 5 小时' : window === 'weekly' ? '每周' : '每月',
+        label: localizedWindowLabel(window, language, this.i18n),
         state: lampState(state.percent, snapshot.alertAt, state.status),
         hint: multi ? `${sourceName} · ${baseHint}` : baseHint,
       };
     });
   }
 
-  /** World 页顶部的读数徽标:三个窗口各一个,多把独立 Key 时附一把 Key 计数徽标。 */
-  private badges(): WorldWebUiDecl['badges'] {
+  /** World 页顶部的读数徽标：三个窗口各一个，多把独立 Key 时附一把 Key 计数徽标。 */
+  private badges(language: Language): WorldWebUiDecl['badges'] {
     const snapshot = this.snapshot(false);
     const tightest = this.tightestByWindow(snapshot.sources);
-    if (!tightest) return [{ label: '未读到', value: '—', tone: 'plain' }];
+    if (!tightest) return [{ label: this.i18n.t(language, 'badge.noData'), value: '—', tone: 'plain' }];
     const mode: DisplayMode = snapshot.displayMode;
     const items: NonNullable<WorldWebUiDecl['badges']> = WINDOWS.map((window) => {
       const { state } = tightest[window];
-      const value = mode === 'remaining' ? `剩 ${remainingPercent(state.percent)}%` : `${state.percent}%`;
+      const value = mode === 'remaining'
+        ? this.i18n.t(language, 'badge.remaining', { left: remainingPercent(state.percent) })
+        : `${state.percent}%`;
       return {
-        label: window === 'rolling' ? '每 5 小时' : window === 'weekly' ? '每周' : '每月',
+        label: localizedWindowLabel(window, language, this.i18n),
         value,
         tone: state.percent >= snapshot.alertAt || state.status === 'rate-limited' ? 'off' : 'on',
       };
     });
     if (snapshot.sources.length > 1) {
-      items.push({ label: '独立 Key', value: String(snapshot.sources.length), tone: 'plain' });
+      items.push({ label: this.i18n.t(language, 'badge.distinctKeys'), value: String(snapshot.sources.length), tone: 'plain' });
     }
     return items;
   }
 
   /**
-   * 仅从本 World 登记的密钥槽位(或默认变量 `OPENCODE_QUOTA_API_KEY`)经框架 `ctx.secret()` 解析来源,
+   * 仅从本 World 登记的密钥槽位（或默认变量 `OPENCODE_QUOTA_API_KEY`）经框架 `ctx.secret()` 解析来源，
    * 并按 `(网关根, 实际密钥)` 去重合并。
    */
   private resolveSources(): { gateway: string; managedKeys: ManagedKeyInfo[]; sources: Source[] } {
@@ -669,38 +665,52 @@ export class OpenCodeQuotaWorld implements World {
     return { gateway: root, managedKeys, sources: [...groups.values()] };
   }
 
-  private async readTool(args: Record<string, unknown>): Promise<string> {
+  // ---------------------------------------------------------------------------
+  // 极简诊断工具回执（单行紧凑、无歧义、四态诚实、失败统一 failed: true）
+  // ---------------------------------------------------------------------------
+
+  private async readTool(args: Record<string, unknown>, ctx?: ToolCallContext): Promise<string | ToolOutcome> {
     const sources = this.select(args.endpoint);
-    if (!sources.length) return this.emptyMessage(args.endpoint);
-    const lines: string[] = ['OpenCode 订阅额度'];
+    if (!sources.length) return { text: this.emptyMessage(args.endpoint), failed: true };
+    const signal = combineSignals(this.stopController?.signal, ctx?.signal);
+    const lines: string[] = [];
+    let okCount = 0;
     for (const source of sources) {
       if (!source.key) {
         const secretName = source.secrets[0] ?? DEFAULT_SECRET_NAME;
-        lines.push(`${source.name}：未读到密钥（环境变量 ${secretName} 为空）`);
+        lines.push(`${source.name}：未读到密钥（${secretName} 为空）`);
         continue;
       }
       try {
-        const usage = await readUsage({ name: source.name, root: source.root }, source.key, this.stopController?.signal);
+        const usage = await readUsage({ name: source.name, root: source.root }, source.key, signal);
         this.latest.set(source.id, usage);
         this.failures.delete(source.id);
         this.readAt.set(source.id, nowIso(this.opts.timezone));
-        lines.push(`${source.name}：${this.describe(usage)}`);
+        lines.push(`${source.name}｜${this.describe(usage)}`);
+        okCount += 1;
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         this.failures.set(source.id, reason);
         lines.push(`${source.name}：读取失败（${reason}）`);
       }
     }
-    return lines.join('\n');
+    const text = lines.join('\n');
+    return okCount === 0 ? { text, failed: true } : text;
   }
 
-  private async historyTool(args: Record<string, unknown>): Promise<string> {
+  private async historyTool(args: Record<string, unknown>): Promise<string | ToolOutcome> {
     const retain = normalizeRetainDays(this.opts.cfg.retainDays);
-    const days = typeof args.days === 'number' ? Math.min(MAX_RETAIN_DAYS, Math.max(1, Math.floor(args.days))) : retain;
+    const days = typeof args.days === 'number' && Number.isFinite(args.days)
+      ? Math.min(MAX_RETAIN_DAYS, Math.max(1, Math.floor(args.days)))
+      : retain;
     const allSources = this.resolveSources().sources;
+    const selected = this.select(args.endpoint);
+    if (typeof args.endpoint === 'string' && args.endpoint.trim() && selected.length === 0) {
+      return { text: `未找到来源：${args.endpoint.trim()}。`, failed: true };
+    }
     const totalSources = allSources.length;
     const lines: string[] = [];
-    for (const source of this.select(args.endpoint)) {
+    for (const source of selected) {
       const current = this.latest.get(source.id);
       const query = this.historyQuery(source, current?.monthly.resetsAt, totalSources);
       const trend = this.history.trend(query, days);
@@ -712,10 +722,10 @@ export class OpenCodeQuotaWorld implements World {
         ? this.history.monthlySeries(query, current.monthly.resetsAt, current.monthly.percent)
         : null;
       const pace = monthly && monthly.dailyRate > 0
-        ? `，本月日均 ${monthly.dailyRate}%${monthly.projectedHitAt ? `（预计 ${formatCnDate(monthly.projectedHitAt)} 耗尽）` : ''}`
+        ? `｜月日均 ${monthly.dailyRate}%${monthly.projectedHitAt ? `（预计 ${formatCnDate(monthly.projectedHitAt)} 耗尽）` : ''}`
         : '';
       lines.push(
-        `${source.name}：近 ${days} 天共 ${trend.samples} 条记录，峰值(5h/周/月) ${peakUsed}，最新已用 ${latestUsed}（剩 ${latestRem}）${pace}`,
+        `${source.name}｜近 ${days} 天(${trend.samples}条)｜峰值(5h/周/月) ${peakUsed}｜最新已用 ${latestUsed}（剩 ${latestRem}）${pace}`,
       );
     }
     return lines.length ? lines.join('\n') : '暂无本地额度历史记录。';
@@ -729,10 +739,10 @@ export class OpenCodeQuotaWorld implements World {
   }
 
   private emptyMessage(endpoint: unknown): string {
-    if (typeof endpoint === 'string' && endpoint.trim()) return `没有名为 ${endpoint.trim()} 的监控来源。`;
+    if (typeof endpoint === 'string' && endpoint.trim()) return `未找到来源：${endpoint.trim()}。`;
     const root = gatewayRoot(configuredRoot(this.opts.cfg));
-    if (!root) return '未配置有效的 OpenCode 网关地址，请在「配置」页签检查网关地址。';
-    return '尚未配置 OpenCode Go API Key：请在「额度」面板中添加密钥（或在部署 .env 中设置 OPENCODE_QUOTA_API_KEY）。';
+    if (!root) return '未配置有效的 OpenCode 网关地址。';
+    return '未配置 OpenCode Go API Key。';
   }
 
   private describe(usage: Usage): string {
@@ -741,8 +751,8 @@ export class OpenCodeQuotaWorld implements World {
       const leftPct = remainingPercent(state.percent);
       const leftTime = duration(Math.max(0, Date.parse(state.resetsAt) - Date.now()));
       const limitNote = state.status === 'rate-limited' ? '，已达上限' : '';
-      return `${windowLabel(window)} 已用 ${state.percent}%（剩 ${leftPct}%${limitNote}），${leftTime} 后重置`;
-    }).join(' | ');
+      return `${windowLabel(window)} 已用 ${state.percent}%（剩 ${leftPct}%${limitNote}，${leftTime}重置）`;
+    }).join('｜');
   }
 }
 

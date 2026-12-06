@@ -295,7 +295,7 @@ describe('额度读取', () => {
 
     payload = usage(85);
     await world.poll();
-    expect(host.events.map((event) => event.type)).toEqual(['opencode-quota.threshold']);
+    expect(host.events.map((event) => event.type)).toEqual(['opencode_quota.threshold']);
 
     await world.poll();
     expect(host.events).toHaveLength(1);
@@ -320,7 +320,7 @@ describe('额度读取', () => {
       },
     };
     await world.poll();
-    expect(host.events.map((event) => event.type)).toEqual(['opencode-quota.threshold', 'opencode-quota.reset']);
+    expect(host.events.map((event) => event.type)).toEqual(['opencode_quota.threshold', 'opencode_quota.reset']);
     await world.stop();
   });
 
@@ -359,7 +359,7 @@ describe('额度读取', () => {
 
     payload = usage(60);
     await world.poll();
-    expect(host.events.map((event) => event.type)).toEqual(['opencode-quota.threshold', 'opencode-quota.reset']);
+    expect(host.events.map((event) => event.type)).toEqual(['opencode_quota.threshold', 'opencode_quota.reset']);
     await world.stop();
   });
 
@@ -385,7 +385,7 @@ describe('额度读取', () => {
 
     await world.start(host);
     await world.poll();
-    expect(host.events.map((event) => event.type)).toEqual(['opencode-quota.unavailable']);
+    expect(host.events.map((event) => event.type)).toEqual(['opencode_quota.unavailable']);
     expect(host.events[0]!.text).toContain('401');
     expect(host.pushOpts[0]?.deliver).toBe(false);
     await world.stop();
@@ -407,16 +407,28 @@ describe('额度读取', () => {
     await world.stop();
   });
 
-  it('ocq_read 同时返回已用与剩余百分比,ocq_history 没有样本时如实返回中文提示', async () => {
+  it('ocq_read 返回单行紧凑回执与失败态 failed: true，ocq_history 区分空态与未知来源', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(usage(42, 21, 7)), { status: 200 }));
     const { world } = singleKeyWorld();
     const read = world.tools().find((tool) => tool.name === 'ocq_read')!;
     const history = world.tools().find((tool) => tool.name === 'ocq_history')!;
     const readOut = await read.handler({}, {} as never);
-    expect(readOut).toContain('已用 42%（剩 58%');
-    expect(readOut).toContain('已用 21%（剩 79%');
-    expect(readOut).toContain('已用 7%（剩 93%');
+    expect(typeof readOut).toBe('string');
+    expect(readOut).toContain('5h 已用 42%（剩 58%');
+    expect(readOut).toContain('周 已用 21%（剩 79%');
+    expect(readOut).toContain('月 已用 7%（剩 93%');
     expect(await history.handler({}, {} as never)).toContain('暂无本地额度历史记录');
+
+    // 未知来源统一返回 { text, failed: true }
+    const unknownRead = await read.handler({ endpoint: '不存在' }, {} as never);
+    expect(unknownRead).toMatchObject({ failed: true });
+    const unknownHist = await history.handler({ endpoint: '不存在' }, {} as never);
+    expect(unknownHist).toMatchObject({ failed: true });
+
+    // 未配置 Key 返回 { text, failed: true }
+    const empty = createWorld();
+    const emptyRead = await empty.world.tools().find((t) => t.name === 'ocq_read')!.handler({}, {} as never);
+    expect(emptyRead).toMatchObject({ failed: true });
   });
 });
 
@@ -640,7 +652,7 @@ describe('事件投递规则', () => {
     payload = usage(0);
     await world.poll();
 
-    expect(host.events.map((e) => e.type)).toEqual(['opencode-quota.threshold', 'opencode-quota.reset']);
+    expect(host.events.map((e) => e.type)).toEqual(['opencode_quota.threshold', 'opencode_quota.reset']);
     expect(host.pushOpts.map((opt) => opt?.trigger)).toEqual(['piggyback', 'piggyback']);
     await world.stop();
   });
@@ -665,10 +677,10 @@ describe('事件投递规则', () => {
     await env.world.poll();
 
     expect(host.events.map((e) => e.type)).toEqual([
-      'opencode-quota.threshold',
-      'opencode-quota.reset',
-      'opencode-quota.threshold',
-      'opencode-quota.reset',
+      'opencode_quota.threshold',
+      'opencode_quota.reset',
+      'opencode_quota.threshold',
+      'opencode_quota.reset',
     ]);
     expect(host.pushOpts.map((opt) => opt?.trigger)).toEqual(['flush', 'debounce', 'preempt', 'interrupt']);
     await env.world.stop();
@@ -886,9 +898,10 @@ describe('安全加固、并发去重、缓存保留与月度趋势预测', () =
 
     const historyTool = env.world.tools().find((t) => t.name === 'ocq_history')!;
     const out = await historyTool.handler({}, {} as never);
-    expect(out).toContain('新名称：');
-    expect(out).toContain('共 2 条记录');
+    expect(out).toContain('新名称｜');
+    expect(out).toContain('(2条)');
     expect(env.world.webUi('zh').storage![0]!.stat!()).toBe('2 条记录');
+    expect(env.world.webUi('zh').panels![0]!.getMethods).toEqual(['state']);
     await env.world.stop();
   });
 
@@ -953,7 +966,7 @@ describe('安全加固、并发去重、缓存保留与月度趋势预测', () =
     // ocq_history 35 天趋势应含上周期 0.2.4(70%) + 本周期 3 条 = 4 条,峰值 70% 而非另一账号的 95%
     const historyTool = env.world.tools().find((t) => t.name === 'ocq_history')!;
     const out1 = await historyTool.handler({ days: 35 }, {} as never);
-    expect(out1).toContain('共 4 条记录');
+    expect(out1).toContain('(4条)');
     expect(out1).toContain('峰值(5h/周/月) 15%/40%/70%');
 
     // 再添加另一把账号 Key:两把 Key 各自认领自己的旧记录,互不串扰
@@ -976,5 +989,33 @@ describe('安全加固、并发去重、缓存保留与月度趋势预测', () =
     expect(rawDisk).not.toContain(rawKey);
     expect(rawDisk).not.toContain(otherKey);
     await env.world.stop();
+  });
+});
+
+describe('多语言（en / 非中文语种回退英文）', () => {
+  it('webUi 与配置项在 en / ja 下全英文输出，在 zh-Hant 下回退简体中文', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify(usage(25, 40, 55)), { status: 200 }));
+    const { world } = singleKeyWorld({ alertAt: 80 });
+    await world.start(new FakeHost());
+
+    const enUi = world.webUi('en');
+    expect(enUi.label).toBe('OpenCode Quota');
+    expect(enUi.panels?.[0]?.title).toBe('Allowance');
+    expect(enUi.config?.[0]?.schema.title).toBe('OpenCode Quota');
+    expect(enUi.config?.[0]?.schema.properties['worlds.opencode-quota.pollMinutes']?.title).toBe('Polling interval');
+    expect(enUi.lamps?.map((l) => l.label)).toEqual(['5-hour', 'Weekly', 'Monthly']);
+    expect(enUi.badges?.map((b) => b.label)).toEqual(['5-hour', 'Weekly', 'Monthly']);
+    await expect(enUi.invoke!('quota', 'addKey', ['x', ''])).rejects.toThrow(/cannot be empty/);
+
+    const jaUi = world.webUi('ja');
+    expect(jaUi.label).toBe('OpenCode Quota');
+    expect(jaUi.panels?.[0]?.title).toBe('Allowance');
+    expect(jaUi.config?.[0]?.schema.properties['worlds.opencode-quota.alertAt']?.title).toBe('Alert threshold');
+
+    const hantUi = world.webUi('zh-Hant');
+    expect(hantUi.label).toBe('OpenCode 额度');
+    expect(hantUi.panels?.[0]?.title).toBe('额度');
+    await world.stop();
   });
 });

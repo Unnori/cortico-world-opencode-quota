@@ -3,7 +3,7 @@
  * 本模块不读取文件系统、不访问其他供应商目录、不直接碰环境变量;密钥一律由 World 经框架 `ctx.secret()` 传入。
  */
 
-export const USER_AGENT = 'cortico-world-opencode-quota/0.3.1';
+export const USER_AGENT = 'cortico-world-opencode-quota/0.3.2';
 
 /** 单次网关请求超时(毫秒)。 */
 export const REQUEST_TIMEOUT_MS = 15_000;
