@@ -1,3 +1,8 @@
+> [!WARNING]
+> **本项目已停止维护并归档（2026-12-25）**
+>
+> 公开 npm 包 `cortico-world-opencode-quota` 已撤包下架，并已从 Cortico 官方扩展市场移出；本 GitHub 仓库已转为只读归档，不再提供后续更新或维护。历史源码仍留存供查阅或自行本地目录安装。
+
 <p align="center">
   <img src="https://readme.sqnori.com/hero/opencode-quota.webp" width="170" alt="OpenCode 额度 cortico-world-opencode-quota" />
 </p>
@@ -17,12 +22,6 @@
     <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/badge?label=Cortico&amp;value=World%20API%20v6&amp;tone=lavender&amp;mode=dark" />
     <img src="https://readme.sqnori.com/svg/badge?label=Cortico&amp;value=World%20API%20v6&amp;tone=lavender&amp;mode=light" alt="Cortico World API v6" />
   </picture>
-  <a href="https://www.npmjs.com/package/cortico-world-opencode-quota">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/npm/cortico-world-opencode-quota?mode=dark" />
-      <img src="https://readme.sqnori.com/svg/npm/cortico-world-opencode-quota?mode=light" alt="npm version" />
-    </picture>
-  </a>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/badge?label=License&amp;value=MIT&amp;tone=sky&amp;mode=dark" />
     <img src="https://readme.sqnori.com/svg/badge?label=License&amp;value=MIT&amp;tone=sky&amp;mode=light" alt="License MIT" />
@@ -58,7 +57,7 @@
 
 ## 🚀 30 秒本地启用
 
-1. **从扩展市场安装（推荐）**：在 Cortico / Coopanion WebUI 的「World 扩展 → 扩展市场」搜索并安装 **`cortico-world-opencode-quota`**，重启宿主后启用「OpenCode 额度」。
+1. **安装方式说明**：公开 npm 包与官方扩展市场条目已下架，不再支持市场在线安装；如需继续使用，请按下方第 3 步克隆本归档仓库后以本机目录方式安装。
 2. **添加 API Key（二选一）**：
    - **面板直填**：打开左侧「OpenCode 额度 → 额度」面板，无密钥时会自动展示内联引导表单，填写可选名称并粘贴 OpenCode Go API Key，点击「添加并读取」即可；
    - **环境变量直配**：在本部署目录 `.env` 中写入 `OPENCODE_QUOTA_API_KEY=<你的密钥>`，启用后自动识别。

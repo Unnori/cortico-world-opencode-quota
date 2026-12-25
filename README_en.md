@@ -1,3 +1,8 @@
+> [!WARNING]
+> **This project is discontinued and archived (2026-12-25)**
+>
+> The public npm package `cortico-world-opencode-quota` has been unpublished and removed from the official Cortico Extension Market. This GitHub repository is now read-only and archived with no further updates or maintenance. Historical source code remains available here for reference or manual local-directory installation.
+
 <p align="center">
   <img src="https://readme.sqnori.com/hero/opencode-quota.webp" width="170" alt="OpenCode Quota cortico-world-opencode-quota" />
 </p>
@@ -17,12 +22,6 @@
     <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/badge?label=Cortico&amp;value=World%20API%20v6&amp;tone=lavender&amp;mode=dark" />
     <img src="https://readme.sqnori.com/svg/badge?label=Cortico&amp;value=World%20API%20v6&amp;tone=lavender&amp;mode=light" alt="Cortico World API v6" />
   </picture>
-  <a href="https://www.npmjs.com/package/cortico-world-opencode-quota">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/npm/cortico-world-opencode-quota?mode=dark" />
-      <img src="https://readme.sqnori.com/svg/npm/cortico-world-opencode-quota?mode=light" alt="npm version" />
-    </picture>
-  </a>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://readme.sqnori.com/svg/badge?label=License&amp;value=MIT&amp;tone=sky&amp;mode=dark" />
     <img src="https://readme.sqnori.com/svg/badge?label=License&amp;value=MIT&amp;tone=sky&amp;mode=light" alt="License MIT" />
@@ -58,7 +57,7 @@
 
 ## 🚀 30-Second Quick Start
 
-1. **Install from the Extension Market (Recommended)**: In Cortico / Coopanion WebUI, open **World extensions → Extension market**, search for **`cortico-world-opencode-quota`**, install it, restart the host, and enable **OpenCode Quota**.
+1. **Availability Notice**: The public npm package and official Extension Market listing have been unpublished and removed; if you still want to run it, clone this archived repository and install it from a local directory using Step 3 below.
 2. **Add an API Key (pick either)**:
    - **In the Panel**: Open **OpenCode Quota → Allowance**. When no keys are configured, an inline setup ticket appears automatically—enter an optional label, paste your OpenCode Go API key, and click **Add & check**.
    - **Via deployment `.env`**: Add `OPENCODE_QUOTA_API_KEY=<your-key>` to your deployment `.env` file and enable the World.
